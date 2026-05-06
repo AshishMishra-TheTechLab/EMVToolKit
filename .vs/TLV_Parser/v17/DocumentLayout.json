@@ -3,6 +3,10 @@
   "WorkspaceRootPath": "D:\\Code\\TLV_Parser\\",
   "Documents": [
     {
+      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\cacreatorform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:cacreatorform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\emvtlvparser.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:emvtlvparser.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
@@ -11,28 +15,32 @@
       "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:form1.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\form1.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:form1.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\compareform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:compareform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\emvparserform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
       "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:emvparserform.designer.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\form1.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:form1.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\tlvparser.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:tlvparser.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
       "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|D:\\Code\\TLV_Parser\\form1.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
       "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:form1.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\tlv_parser.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
-      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:tlv_parser.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\tlvparser.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:tlvparser.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+      "AbsoluteMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|d:\\code\\tlv_parser\\tlv_parser.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{7FFD7608-A6F8-428F-9505-4008B1064310}|TLV_Parser.csproj|solutionrelative:tlv_parser.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
     },
     {
       "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|D:\\Code\\TLV_Parser\\obj\\Debug\\net8.0-windows\\TLV_Parser.AssemblyInfo.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
@@ -51,19 +59,43 @@
             {
               "$type": "Document",
               "DocumentIndex": 0,
+              "Title": "CaCreatorForm.cs",
+              "DocumentMoniker": "D:\\Code\\TLV_Parser\\CaCreatorForm.cs",
+              "RelativeDocumentMoniker": "CaCreatorForm.cs",
+              "ToolTip": "D:\\Code\\TLV_Parser\\CaCreatorForm.cs",
+              "RelativeToolTip": "CaCreatorForm.cs",
+              "ViewState": "AgIAAA8DAAAAAAAAAAAowHACAAAgAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-04-24T12:58:15.21Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "CompareForm.Designer.cs",
+              "DocumentMoniker": "D:\\Code\\TLV_Parser\\CompareForm.Designer.cs",
+              "RelativeDocumentMoniker": "CompareForm.Designer.cs",
+              "ToolTip": "D:\\Code\\TLV_Parser\\CompareForm.Designer.cs",
+              "RelativeToolTip": "CompareForm.Designer.cs",
+              "ViewState": "AgIAAPYAAAAAAAAAAAAswE4AAAA6AAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-04-24T12:57:07.189Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
               "Title": "EmvTlvParser.cs",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\EmvTlvParser.cs",
               "RelativeDocumentMoniker": "EmvTlvParser.cs",
               "ToolTip": "D:\\Code\\TLV_Parser\\EmvTlvParser.cs",
               "RelativeToolTip": "EmvTlvParser.cs",
-              "ViewState": "AgIAAI4CAAAAAAAAAAAowLECAAAiAAAAAAAAAA==",
+              "ViewState": "AgIAAEQCAAAAAAAAAAAAAEQCAAARAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-08T11:56:02.776Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-04-08T11:56:02.776Z"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 4,
+              "DocumentIndex": 8,
               "Title": "Program.cs",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\Program.cs",
               "RelativeDocumentMoniker": "Program.cs",
@@ -71,12 +103,11 @@
               "RelativeToolTip": "Program.cs",
               "ViewState": "AgIAAAAAAAAAAAAAAAAAAA4AAAAcAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-04-07T04:25:22.576Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-04-07T04:25:22.576Z"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 6,
+              "DocumentIndex": 9,
               "Title": "TLV_Parser.csproj",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\TLV_Parser.csproj",
               "RelativeDocumentMoniker": "TLV_Parser.csproj",
@@ -88,7 +119,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 8,
+              "DocumentIndex": 10,
               "Title": "TLV_Parser.AssemblyInfo.cs",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\obj\\Debug\\net8.0-windows\\TLV_Parser.AssemblyInfo.cs",
               "RelativeDocumentMoniker": "obj\\Debug\\net8.0-windows\\TLV_Parser.AssemblyInfo.cs",
@@ -100,46 +131,44 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 2,
               "Title": "Form1.Designer.cs",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\Form1.Designer.cs",
               "RelativeDocumentMoniker": "Form1.Designer.cs",
               "ToolTip": "D:\\Code\\TLV_Parser\\Form1.Designer.cs",
               "RelativeToolTip": "Form1.Designer.cs",
-              "ViewState": "AgIAACEAAAAAAAAAAAAowI8AAAAmAAAAAAAAAA==",
+              "ViewState": "AgIAAE4AAAAAAAAAAAAewGMAAAAdAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2025-06-04T05:27:27.335Z",
-              "EditorCaption": ""
+              "WhenOpened": "2025-06-04T05:27:27.335Z"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 3,
+              "DocumentIndex": 4,
               "Title": "EMVParserForm.Designer.cs",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\EMVParserForm.Designer.cs",
               "RelativeDocumentMoniker": "EMVParserForm.Designer.cs",
               "ToolTip": "D:\\Code\\TLV_Parser\\EMVParserForm.Designer.cs",
               "RelativeToolTip": "EMVParserForm.Designer.cs",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAACgAAAAWAAAAAAAAAA==",
+              "ViewState": "AgIAAAoAAAAAAAAAAAAAAAoAAAAbAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2025-06-09T07:48:46.121Z",
-              "EditorCaption": ""
+              "WhenOpened": "2025-06-09T07:48:46.121Z"
             },
             {
               "$type": "Document",
-              "DocumentIndex": 2,
+              "DocumentIndex": 5,
               "Title": "Form1.cs",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\Form1.cs",
               "RelativeDocumentMoniker": "Form1.cs",
               "ToolTip": "D:\\Code\\TLV_Parser\\Form1.cs",
               "RelativeToolTip": "Form1.cs",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAAM8AAAADAAAAAAAAAA==",
+              "ViewState": "AgIAANgAAAAAAAAAAAAiwAsBAAABAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2025-05-30T14:08:17.928Z",
               "EditorCaption": ""
             },
             {
               "$type": "Document",
-              "DocumentIndex": 7,
+              "DocumentIndex": 6,
               "Title": "TlvParser.cs",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\TlvParser.cs",
               "RelativeDocumentMoniker": "TlvParser.cs",
@@ -151,7 +180,7 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 5,
+              "DocumentIndex": 7,
               "Title": "Form1.cs [Design]",
               "DocumentMoniker": "D:\\Code\\TLV_Parser\\Form1.cs",
               "RelativeDocumentMoniker": "Form1.cs",

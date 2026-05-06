@@ -1,0 +1,9 @@
+{
+  "schemes": [
+    { "name": "Visa",       "rid": "A000000003" },
+    { "name": "MasterCard", "rid": "A000000004" },
+    { "name": "Maal",       "rid": "A000000941" },
+    { "name": "Jaywan",     "rid": "A000000912" },
+    { "name": "Himyan",     "rid": "A000000884" }
+  ]
+}

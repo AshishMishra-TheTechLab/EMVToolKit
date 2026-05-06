@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace TLV_Parser
 {
-	public partial class CompareForm : Form
+	public partial class CompareForm : UserControl
 	{
 		//private RichTextBox txtLeft;
 		//private RichTextBox txtRight;
@@ -235,11 +235,12 @@ namespace TLV_Parser
 			int added = _lastDiff.Count(d => d.Kind == DiffKind.Added);
 			int removed = _lastDiff.Count(d => d.Kind == DiffKind.Removed);
 
-			lblSummary.Text = (changed + added + removed) == 0
-				? "✅  Files are identical — no differences found."
-				: $"Summary:    🟡 {changed} modified      🟢 {added} added      🔴 {removed} removed";
+			int total = changed + added + removed;
+			lblSummary.Text = total == 0
+				? "Files are identical — no differences found."
+				: $"Summary:   {changed} modified     {added} added     {removed} removed";
 
-			lblSummary.ForeColor = (changed + added + removed) == 0
+			lblSummary.ForeColor = total == 0
 				? Color.FromArgb(34, 163, 105)
 				: Color.FromArgb(60, 75, 100);
 

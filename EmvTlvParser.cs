@@ -35,6 +35,7 @@ namespace TLV_Parser
 
 		private readonly string[] _asciiTags = { "5F20", "50", "5F2D", "9F12" };
 		private readonly string[] _dateTags = { "5F24", "5F25" };
+		private readonly string[] _panTags = { "5A" };
 
 		// ── PUBLIC: PARSE EMV DATA ────────────────────────────────────────
 		public List<TlvData> ParseEmvData(string emvData)
@@ -110,50 +111,7 @@ namespace TLV_Parser
 
 			return result;
 		}
-		//public List<TlvData> ParseEmvData(string emvData)
-		//{
-		//	var result = new List<TlvData>();
-		//	if (string.IsNullOrWhiteSpace(emvData))
-		//		return result;
-
-		//	var sectionBlocks = SplitIntoSections(emvData);
-
-		//	foreach (var (sectionName, sectionData) in sectionBlocks)
-		//	{
-		//		string cleaned = sectionData.Trim();
-		//		if (string.IsNullOrEmpty(cleaned)) continue;
-
-		//		if (!IsValidHex(cleaned, '~', '-'))
-		//			throw new ArgumentException(
-		//				$"Section {sectionName} contains invalid characters. " +
-		//				"Only hex and separators (~, -) are allowed.");
-
-		//		string[] segments = cleaned.Split(
-		//			new[] { '~' }, StringSplitOptions.RemoveEmptyEntries);
-
-		//		foreach (var segment in segments)
-		//		{
-		//			ExtractDgiAndData(segment, out string dgi, out string tlvData);
-
-		//			if (string.IsNullOrEmpty(tlvData)) continue;
-
-		//			if (!IsValidHex(dgi))
-		//				throw new ArgumentException($"Invalid DGI: '{dgi}'");
-
-		//			tlvData = StripLengthHeader(tlvData, dgi);
-		//			tlvData = tlvData.Replace("-", "");
-
-		//			if (string.IsNullOrEmpty(tlvData)) continue;
-
-		//			var items = ParseTlv(tlvData, dgi, sectionName, depth: 0);
-		//			result.AddRange(items);
-		//		}
-		//	}
-
-		//	return result;
-		//}
-
-		// ── PRIVATE: SPLIT INPUT INTO NAMED SECTIONS ──────────────────────
+		
 		private List<(string Name, string Data)> SplitIntoSections(string raw)
 		{
 			var sections = new List<(string, string)>();
@@ -186,77 +144,7 @@ namespace TLV_Parser
 
 			return sections;
 		}
-		//private List<(string Name, string Data)> SplitIntoSections(string raw)
-		//{
-		//	var sections = new List<(string, string)>();
-		//	var markers = new[] { "XEMV", "XPSE", "PPSE" };
-
-		//	var found = new List<(int Index, string Name)>();
-		//	foreach (var m in markers)
-		//	{
-		//		int pos = raw.IndexOf(m, StringComparison.OrdinalIgnoreCase);
-		//		if (pos >= 0)
-		//			found.Add((pos, m));
-		//	}
-
-		//	found = found.OrderBy(f => f.Index).ToList();
-
-		//	if (found.Count == 0)
-		//	{
-		//		sections.Add(("DATA", raw));
-		//		return sections;
-		//	}
-
-		//	for (int i = 0; i < found.Count; i++)
-		//	{
-		//		int start = found[i].Index + found[i].Name.Length;
-		//		int end = (i + 1 < found.Count) ? found[i + 1].Index : raw.Length;
-		//		string blockData = raw.Substring(start, end - start).Trim();
-		//		sections.Add((found[i].Name, blockData));
-		//	}
-
-		//	return sections;
-		//}
-
-		// ── PRIVATE: EXTRACT DGI + DATA ───────────────────────────────────
-		private void ExtractDgiAndData(string segment,
-										out string dgi, out string tlvData)
-		{
-			int dashIdx = segment.IndexOf('-');
-			if (dashIdx > 0)
-			{
-				dgi = segment.Substring(0, dashIdx);
-				tlvData = segment.Substring(dashIdx + 1).Replace("-", "");
-				return;
-			}
-
-			if (segment.Length < 4)
-				throw new ArgumentException(
-					$"Segment too short to extract DGI: '{segment}'");
-
-			dgi = segment.Substring(0, 4);
-			tlvData = segment.Length > 4
-				? segment.Substring(4).Replace("-", "")
-				: string.Empty;
-		}
-
-		// ── PRIVATE: STRIP BER LENGTH HEADER ─────────────────────────────
-		private string StripLengthHeader(string tlvData, string dgi)
-		{
-			if (Array.Exists(SpecialDGIs, s => s == dgi))
-				return tlvData;
-
-			if (tlvData.StartsWith("81") && tlvData.Length >= 4)
-				return tlvData.Substring(4);
-
-			if (tlvData.StartsWith("8200") && tlvData.Length >= 6)
-				return tlvData.Substring(6);
-
-			if (tlvData.Length >= 2)
-				return tlvData.Substring(2);
-
-			return tlvData;
-		}
+		
 
 		// ── PRIVATE: CORE TLV PARSER (recursive) ─────────────────────────
 		private List<TlvData> ParseTlv(string data, string dgi,
@@ -471,7 +359,66 @@ namespace TLV_Parser
 				return $"{value}  -->  {dd}/{mm}/{yy} (DD/MM/YY) [{state}]";
 			}
 
+			if (_panTags.Contains(tagUp))
+			{
+				string pan = StripFPadding(value);
+				string state = LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
+				string formatted = FormatPan(pan);
+				return $"{value}  -->  {formatted} [{state}]";
+			}
+
 			return value;
+		}
+
+		// ── PRIVATE: STRIP TRAILING 'F' PADDING (BCD PAN) ─────────────────
+		private string StripFPadding(string hex)
+		{
+			if (string.IsNullOrEmpty(hex)) return hex;
+			return hex.TrimEnd('F', 'f');
+		}
+
+		// ── PRIVATE: FORMAT PAN INTO 4-DIGIT GROUPS ───────────────────────
+		private string FormatPan(string digits)
+		{
+			if (string.IsNullOrEmpty(digits)) return digits;
+			var sb = new StringBuilder();
+			for (int i = 0; i < digits.Length; i++)
+			{
+				if (i > 0 && i % 4 == 0) sb.Append(' ');
+				sb.Append(digits[i]);
+			}
+			return sb.ToString();
+		}
+
+		// ── PRIVATE: VALIDATION STATE CHECK ───────────────────────────────
+		private bool IsValidationFailure(string status)
+		{
+			if (string.IsNullOrEmpty(status)) return false;
+			return status.IndexOf("Invalid", StringComparison.OrdinalIgnoreCase) >= 0
+				|| status.IndexOf("Expired", StringComparison.OrdinalIgnoreCase) >= 0
+				|| status.IndexOf("Not Active", StringComparison.OrdinalIgnoreCase) >= 0;
+		}
+
+		// ── PUBLIC: LUHN CHECK ────────────────────────────────────────────
+		public bool LuhnCheck(string digits)
+		{
+			if (string.IsNullOrEmpty(digits)) return false;
+			int sum = 0;
+			bool alt = false;
+			for (int i = digits.Length - 1; i >= 0; i--)
+			{
+				char c = digits[i];
+				if (c < '0' || c > '9') return false;
+				int d = c - '0';
+				if (alt)
+				{
+					d *= 2;
+					if (d > 9) d -= 9;
+				}
+				sum += d;
+				alt = !alt;
+			}
+			return sum % 10 == 0;
 		}
 
 		// ── PRIVATE: IS CONSTRUCTED TAG ───────────────────────────────────
@@ -548,6 +495,17 @@ namespace TLV_Parser
 			Color colValue = Color.FromArgb(255, 255, 69, 0);     // dark    — hex value
 			Color colDecoded = Color.FromArgb(160, 30, 30);    // red     — --> decoded
 			Color colDefault = Color.FromArgb(30, 35, 45);
+			Color columnDgi = Color.FromArgb(211, 84, 0);     // deep orange — hex value
+			Color colSuccess = Color.FromArgb(0, 130, 0);     // green   — passed validation
+			Color colFailure = Color.FromArgb(200, 0, 0);     // red     — failed validation
+			//Color colSection = Color.FromArgb(70, 130, 180);   // steel blue
+			//Color colDgi = Color.FromArgb(149, 165, 166);  // soft grey
+			//Color colTag = Color.FromArgb(243, 156, 18);   // amber
+			//Color colTagName = Color.FromArgb(46, 204, 113);   // emerald green
+			//Color colLength = Color.FromArgb(155, 89, 182);   // amethyst
+			//Color colValue = Color.FromArgb(230, 126, 34);   // carrot orange
+			//Color colDecoded = Color.FromArgb(231, 76, 60);    // alizarin red
+			//Color colDefault = Color.FromArgb(33, 37, 43);     // dark background
 
 			string lastSection = null;
 
@@ -578,7 +536,7 @@ namespace TLV_Parser
 
 				Append(indent, colDefault, bold: true);
 				Append("DGI: ", colDgi, bold: true);
-				Append(tlv.Dgi, colDgi, bold: true);
+				Append(tlv.Dgi, columnDgi, bold: true);
 				Append(", Tag: ", colDgi, bold: true);
 				Append(tlv.Tag.PadLeft(4), colTag, bold: true);
 				Append(", Tag Name: ", colDgi, bold: true);
@@ -594,7 +552,31 @@ namespace TLV_Parser
 					string hexPart = tlv.Value.Substring(0, arrowIdx);
 					string decoded = tlv.Value.Substring(arrowIdx);
 					Append(hexPart, colValue, bold: true);
-					Append(decoded, colDecoded, bold: true);
+
+					// If decoded ends with a [state] tag, colour that tag
+					// green for success and red for failure.
+					int bStart = decoded.LastIndexOf('[');
+					int bEnd = decoded.LastIndexOf(']');
+					if (bStart >= 0 && bEnd > bStart)
+					{
+						string before = decoded.Substring(0, bStart);
+						string status = decoded.Substring(bStart, bEnd - bStart + 1);
+						string after = decoded.Substring(bEnd + 1);
+
+						if (before.Length > 0)
+							Append(before, colDecoded, bold: true);
+
+						Color statusColor = IsValidationFailure(status)
+							? colFailure : colSuccess;
+						Append(status, statusColor, bold: true);
+
+						if (after.Length > 0)
+							Append(after, colDecoded, bold: true);
+					}
+					else
+					{
+						Append(decoded, colDecoded, bold: true);
+					}
 				}
 				else
 				{

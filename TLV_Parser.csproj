@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -7,12 +7,35 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <RunPostBuildEvent>Always</RunPostBuildEvent>
-  </PropertyGroup>
+    <AssemblyTitle>EMV TLV Parser</AssemblyTitle>
+    <Product>EMV TLV Parser</Product>
 
-  
+    <!-- Auto-incrementing four-part version: 1.Minor.Build.Revision
+         Build    = days since 2020-01-01 (fits in UInt16 until ~year 2199)
+         Revision = minute-of-day  (0–1439, fits in UInt16)
+         Re-evaluated every build. Deterministic=false permits the time-based value. -->
+    <VersionMajor>1</VersionMajor>
+    <VersionMinor>1</VersionMinor>
+    <VersionBuild>$([System.DateTime]::UtcNow.Subtract($([System.DateTime]::Parse("2020-01-01"))).Days)</VersionBuild>
+    <VersionRevision>$([MSBuild]::Add($([MSBuild]::Multiply($([System.DateTime]::UtcNow.Hour), 60)), $([System.DateTime]::UtcNow.Minute)))</VersionRevision>
+
+    <Version>$(VersionMajor).$(VersionMinor).$(VersionBuild).$(VersionRevision)</Version>
+    <AssemblyVersion>$(Version)</AssemblyVersion>
+    <FileVersion>$(Version)</FileVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
+
+    <Deterministic>false</Deterministic>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
 
   <ItemGroup>
     <Compile Remove="TextComparer - Copy.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="schemes.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

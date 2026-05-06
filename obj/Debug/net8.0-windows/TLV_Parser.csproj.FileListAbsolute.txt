@@ -16,3 +16,4 @@ D:\Code\TLV_Parser\obj\Debug\net8.0-windows\TLV_Parser.pdb
 D:\Code\TLV_Parser\obj\Debug\net8.0-windows\TLV_Parser.genruntimeconfig.cache
 D:\Code\TLV_Parser\obj\Debug\net8.0-windows\ref\TLV_Parser.dll
 D:\Code\TLV_Parser\obj\Debug\net8.0-windows\TLV_Parser.CompareForm.resources
+D:\Code\TLV_Parser\bin\Debug\net8.0-windows\schemes.json
