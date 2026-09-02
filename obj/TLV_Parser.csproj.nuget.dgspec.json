@@ -5,7 +5,7 @@
   },
   "projects": {
     "D:\\Code\\TLV_Parser\\TLV_Parser.csproj": {
-      "version": "1.1.2316.623",
+      "version": "1.1.2436.388",
       "restore": {
         "projectUniqueName": "D:\\Code\\TLV_Parser\\TLV_Parser.csproj",
         "projectName": "TLV_Parser",
@@ -68,7 +68,7 @@
               "privateAssets": "none"
             }
           },
-          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\9.0.302/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\9.0.317/PortableRuntimeIdentifierGraph.json"
         }
       }
     }

@@ -17,3 +17,9 @@ D:\Code\TLV_Parser\obj\Debug\net8.0-windows\TLV_Parser.genruntimeconfig.cache
 D:\Code\TLV_Parser\obj\Debug\net8.0-windows\ref\TLV_Parser.dll
 D:\Code\TLV_Parser\obj\Debug\net8.0-windows\TLV_Parser.CompareForm.resources
 D:\Code\TLV_Parser\bin\Debug\net8.0-windows\schemes.json
+C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\5174b9cc-8fa6-4e3d-8f99-74d04994c8b9\scratchpad\tlvbuild\schemes.json
+C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\5174b9cc-8fa6-4e3d-8f99-74d04994c8b9\scratchpad\tlvbuild\TLV_Parser.exe
+C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\5174b9cc-8fa6-4e3d-8f99-74d04994c8b9\scratchpad\tlvbuild\TLV_Parser.deps.json
+C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\5174b9cc-8fa6-4e3d-8f99-74d04994c8b9\scratchpad\tlvbuild\TLV_Parser.runtimeconfig.json
+C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\5174b9cc-8fa6-4e3d-8f99-74d04994c8b9\scratchpad\tlvbuild\TLV_Parser.dll
+C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\5174b9cc-8fa6-4e3d-8f99-74d04994c8b9\scratchpad\tlvbuild\TLV_Parser.pdb

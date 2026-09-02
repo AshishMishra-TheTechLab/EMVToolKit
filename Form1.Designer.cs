@@ -28,9 +28,11 @@ namespace TLV_Parser
 		private TabPage tabCompare;
 		private TabPage tabCa;
 		private TabPage tabValidator;
+		private TabPage tabIpk;
 		private CompareForm compareCtrl;
 		private CaCreatorForm caCtrl;
 		private DataValidatorForm validatorCtrl;
+		private IpkSigningForm ipkCtrl;
 
 		// ── DESIGN TOKENS ───────────────────────────────────────────────
 		private static readonly Color Canvas        = Color.FromArgb(244, 246, 250);
@@ -116,6 +118,15 @@ namespace TLV_Parser
 			};
 			tabValidator.Controls.Add(validatorCtrl);
 
+			ipkCtrl = new IpkSigningForm { Dock = DockStyle.Fill };
+			tabIpk = new TabPage("  IPK Signing  ")
+			{
+				BackColor = Canvas,
+				Padding = new Padding(8, 8, 8, 8),
+				UseVisualStyleBackColor = true
+			};
+			tabIpk.Controls.Add(ipkCtrl);
+
 			tabs = new TabControl
 			{
 				Dock = DockStyle.Fill,
@@ -129,6 +140,7 @@ namespace TLV_Parser
 			tabs.TabPages.Add(tabCompare);
 			tabs.TabPages.Add(tabCa);
 			tabs.TabPages.Add(tabValidator);
+			tabs.TabPages.Add(tabIpk);
 
 			var root = new Panel
 			{
@@ -204,6 +216,7 @@ namespace TLV_Parser
 			tools.DropDownItems.Add(mk("Go to &Compare Tab", (s, e) => tabs.SelectedTab = tabCompare, Keys.Control | Keys.D2));
 			tools.DropDownItems.Add(mk("Go to C&A Creation Tab", (s, e) => tabs.SelectedTab = tabCa, Keys.Control | Keys.D3));
 			tools.DropDownItems.Add(mk("Go to &Data Validation Tab", (s, e) => tabs.SelectedTab = tabValidator, Keys.Control | Keys.D4));
+			tools.DropDownItems.Add(mk("Go to &IPK Signing Tab", (s, e) => tabs.SelectedTab = tabIpk, Keys.Control | Keys.D5));
 
 			var help = new ToolStripMenuItem("&Help");
 			help.DropDownItems.Add(mk("&About", (s, e) => ShowAboutDialog()));

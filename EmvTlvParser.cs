@@ -22,20 +22,14 @@ namespace TLV_Parser
 			public List<TlvData> Children { get; set; } = new List<TlvData>();
 		}
 
-		// ── CONSTANTS ────────────────────────────────────────────────────
-		public readonly string[] SpecialDGIs =
-		{
-			"8000","8001","8201","8202","8203","8204","8205",
-			"A001","A002","A005","A006","A007","A008","A009",
-			"A00A","A00B","A00E","A00F","A012","A013","A014",
-			"A015","A016","A017","A022","A023","A024","A025",
-			"A027","B002","B005","B011","B012","B013","B014",
-			"B015","B016","B017","B018","B019","B01A","8010","9010"
-		};
+		// ── CONSTANTS (loaded from EmvTagConfig.json — see EmvTagConfig) ──
+		public readonly string[] SpecialDGIs = EmvTagConfig.Current.SpecialDGIs;
 
-		private readonly string[] _asciiTags = { "5F20", "50", "5F2D", "9F12" };
-		private readonly string[] _dateTags = { "5F24", "5F25" };
-		private readonly string[] _panTags = { "5A" };
+		private readonly string[] _asciiTags = EmvTagConfig.Current.AsciiTags;
+		private readonly string[] _dateTags = EmvTagConfig.Current.DateTags;
+		private readonly string[] _panTags = EmvTagConfig.Current.PanTags;
+		private readonly string[] _countryTags = EmvTagConfig.Current.CountryTags;
+		private readonly string[] _currencyTags = EmvTagConfig.Current.CurrencyTags;
 
 		// ── PUBLIC: PARSE EMV DATA ────────────────────────────────────────
 		public List<TlvData> ParseEmvData(string emvData)
@@ -347,17 +341,44 @@ namespace TLV_Parser
 
 			if (_dateTags.Contains(tagUp))
 			{
-				if (value.Length < 6) return value;
+				// EMV 5F24/5F25 are n6 BCD: exactly 6 decimal digits (YYMMDD).
+				if (value.Length != 6 || !value.All(char.IsDigit))
+					return $"{value}  -->  [Invalid Date]";
 
 				string dd = value.Substring(4, 2);
 				string mm = value.Substring(2, 2);
 				string yy = value.Substring(0, 2);
-				string state = tagUp == "5F24"
-					? (CompareDate(value) == "Past" ? "Card Expired" : "Card Valid")
-					: (CompareDate(value) == "Future" ? "Card Not Active" : "Card Active");
+
+				string cmp = CompareDate(value);
+				string state = cmp == "Invalid"
+					? "Invalid Date"
+					: tagUp == "5F24"
+						? (cmp == "Past" ? "Card Expired" : "Card Valid")
+						: (cmp == "Future" ? "Card Not Active" : "Card Active");
 
 				return $"{value}  -->  {dd}/{mm}/{yy} (DD/MM/YY) [{state}]";
 			}
+
+			if (tagUp == "57")
+				return EnrichTrack2(value);
+
+			if (tagUp == "8E")
+				return EnrichCvmList(value);
+
+			if (tagUp == "82")
+				return EnrichAip(value);
+
+			if (tagUp == "9F07")
+				return EnrichAuc(value);
+
+			if (_countryTags.Contains(tagUp))
+				return EnrichCountry(value);
+
+			if (_currencyTags.Contains(tagUp))
+				return EnrichCurrency(value);
+
+			if (tagUp == "5F56")
+				return EnrichCountryAlpha3(value);
 
 			if (_panTags.Contains(tagUp))
 			{
@@ -368,6 +389,215 @@ namespace TLV_Parser
 			}
 
 			return value;
+		}
+
+		// ── PRIVATE: TRACK 2 EQUIVALENT DATA (TAG 57) ─────────────────────
+		// PAN + 'D' separator + Expiry (YYMM) + Service Code (3) + PVKI (1)
+		// + PVV (4) + iCVV (3) + trailing padding.
+		private string EnrichTrack2(string value)
+		{
+			string v = value.Trim().ToUpper();
+			int sep = v.IndexOf('D');
+
+			// PAN is 12-19 digits before the 'D' separator.
+			if (sep < 12 || sep > 19)
+				return $"{value}  -->  [Invalid Track 2 Data]";
+
+			string pan = v.Substring(0, sep);
+			string rest = v.Substring(sep + 1);
+
+			if (!pan.All(char.IsDigit)
+				|| rest.Length < 7
+				|| !rest.Take(7).All(char.IsDigit))
+				return $"{value}  -->  [Invalid Track 2 Data]";
+
+			string yy = rest.Substring(0, 2);
+			string mm = rest.Substring(2, 2);
+			string svc = rest.Substring(4, 3);
+			string disc = rest.Substring(7);
+
+			var sb = new StringBuilder();
+			sb.Append($"PAN: {FormatPan(pan)}");
+			sb.Append($", Expiry: {mm}/{yy} (MM/YY)");
+			sb.Append($", Service Code: {svc}");
+
+			if (disc.Length >= 1) sb.Append($", PVKI: {disc.Substring(0, 1)}");
+			if (disc.Length >= 5) sb.Append($", PVV: {disc.Substring(1, 4)}");
+			if (disc.Length >= 8) sb.Append($", iCVV: {disc.Substring(5, 3)}");
+			if (disc.Length > 8) sb.Append($", Padding: {disc.Substring(8)}");
+
+			int month = int.Parse(mm);
+			string state = month < 1 || month > 12
+				? "Invalid Expiry"
+				: LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
+
+			return $"{value}  -->  {sb} [{state}]";
+		}
+
+		// ── PRIVATE: APPLICATION INTERCHANGE PROFILE (TAG 82) ─────────────
+		// 2-byte bitmask of card capabilities, per EMV Book 3 Annex C1.
+		private string EnrichAip(string value)
+		{
+			string v = value.Trim().ToUpper();
+
+			if (v.Length != 4 || !IsValidHex(v))
+				return $"{value}  -->  [Invalid AIP]";
+
+			int b1 = Convert.ToInt32(v.Substring(0, 2), 16);
+			int b2 = Convert.ToInt32(v.Substring(2, 2), 16);
+
+			var f = new List<string>();
+			if ((b1 & 0x40) != 0) f.Add("SDA supported");
+			if ((b1 & 0x20) != 0) f.Add("DDA supported");
+			if ((b1 & 0x10) != 0) f.Add("Cardholder verification supported");
+			if ((b1 & 0x08) != 0) f.Add("Terminal risk management to be performed");
+			if ((b1 & 0x04) != 0) f.Add("Issuer authentication supported");
+			if ((b1 & 0x02) != 0) f.Add("On-device cardholder verification supported");
+			if ((b1 & 0x01) != 0) f.Add("CDA supported");
+			if ((b2 & 0x80) != 0) f.Add("Contactless EMV mode supported");
+			if ((b1 & 0x80) != 0) f.Add("RFU (byte 1 bit 8)");
+			for (int bit = 6; bit >= 0; bit--)
+				if ((b2 & (1 << bit)) != 0) f.Add($"RFU (byte 2 bit {bit + 1})");
+
+			return $"{value}  -->  "
+				+ (f.Count > 0 ? string.Join(" | ", f) : "No capabilities set");
+		}
+
+		// ── PRIVATE: APPLICATION USAGE CONTROL (TAG 9F07) ─────────────────
+		// 2-byte bitmask of where the card is allowed to be used.
+		private string EnrichAuc(string value)
+		{
+			string v = value.Trim().ToUpper();
+
+			if (v.Length != 4 || !IsValidHex(v))
+				return $"{value}  -->  [Invalid AUC]";
+
+			int b1 = Convert.ToInt32(v.Substring(0, 2), 16);
+			int b2 = Convert.ToInt32(v.Substring(2, 2), 16);
+
+			var f = new List<string>();
+			if ((b1 & 0x80) != 0) f.Add("Domestic cash");
+			if ((b1 & 0x40) != 0) f.Add("International cash");
+			if ((b1 & 0x20) != 0) f.Add("Domestic goods");
+			if ((b1 & 0x10) != 0) f.Add("International goods");
+			if ((b1 & 0x08) != 0) f.Add("Domestic services");
+			if ((b1 & 0x04) != 0) f.Add("International services");
+			if ((b1 & 0x02) != 0) f.Add("ATMs");
+			if ((b1 & 0x01) != 0) f.Add("Terminals other than ATMs");
+			if ((b2 & 0x80) != 0) f.Add("Domestic cashback");
+			if ((b2 & 0x40) != 0) f.Add("International cashback");
+			for (int bit = 5; bit >= 0; bit--)
+				if ((b2 & (1 << bit)) != 0) f.Add($"RFU (byte 2 bit {bit + 1})");
+
+			return $"{value}  -->  "
+				+ (f.Count > 0 ? "Valid for: " + string.Join(" | ", f) : "No usage allowed");
+		}
+
+		// ── PRIVATE: CVM LIST (TAG 8E) ────────────────────────────────────
+		// 4-byte Amount X + 4-byte Amount Y + 2-byte CVM Rules
+		// (CVM Code + Condition Code), per EMV Book 3.
+		private string EnrichCvmList(string value)
+		{
+			string v = value.Trim().ToUpper();
+
+			if (v.Length < 20 || (v.Length - 16) % 4 != 0 || !IsValidHex(v))
+				return $"{value}  -->  [Invalid CVM List]";
+
+			long x = Convert.ToInt64(v.Substring(0, 8), 16);
+			long y = Convert.ToInt64(v.Substring(8, 8), 16);
+
+			var rules = new List<string>();
+			for (int i = 16; i < v.Length; i += 4)
+			{
+				int code = Convert.ToInt32(v.Substring(i, 2), 16);
+				int cond = Convert.ToInt32(v.Substring(i + 2, 2), 16);
+				string onFail = (code & 0x40) != 0 ? "else next" : "else fail";
+				rules.Add($"{v.Substring(i, 4)}: {CvmCodeName(code & 0x3F)}"
+					+ $" / {CvmConditionName(cond)} ({onFail})");
+			}
+
+			return $"{value}  -->  X: {x}, Y: {y} | " + string.Join(" | ", rules);
+		}
+
+		private string CvmCodeName(int code)
+		{
+			switch (code)
+			{
+				case 0x00: return "Fail CVM processing";
+				case 0x01: return "Plaintext PIN by ICC";
+				case 0x02: return "Enciphered PIN verified online";
+				case 0x03: return "Plaintext PIN by ICC + Signature";
+				case 0x04: return "Enciphered PIN by ICC";
+				case 0x05: return "Enciphered PIN by ICC + Signature";
+				case 0x1E: return "Signature (paper)";
+				case 0x1F: return "No CVM required";
+				case 0x3F: return "Not available";
+			}
+			if (code >= 0x20 && code <= 0x2F) return $"Payment system specific ({code:X2})";
+			if (code >= 0x30 && code <= 0x3E) return $"Issuer specific ({code:X2})";
+			return $"RFU ({code:X2})";
+		}
+
+		private string CvmConditionName(int cond)
+		{
+			switch (cond)
+			{
+				case 0x00: return "Always";
+				case 0x01: return "If unattended cash";
+				case 0x02: return "If not unattended cash, manual cash or cashback";
+				case 0x03: return "If terminal supports the CVM";
+				case 0x04: return "If manual cash";
+				case 0x05: return "If purchase with cashback";
+				case 0x06: return "If in application currency and under X";
+				case 0x07: return "If in application currency and over X";
+				case 0x08: return "If in application currency and under Y";
+				case 0x09: return "If in application currency and over Y";
+			}
+			return cond >= 0x80
+				? $"Payment system specific ({cond:X2})"
+				: $"RFU ({cond:X2})";
+		}
+
+		// ── PRIVATE: ISO COUNTRY / CURRENCY ENRICHMENT ────────────────────
+		// n3 codes are stored in 2 bytes BCD: 4 hex digits with a leading zero.
+		private string EnrichCountry(string value)
+		{
+			if (value.Length != 4 || value[0] != '0' || !value.All(char.IsDigit))
+				return $"{value}  -->  [Invalid Country Code]";
+
+			var iso = IsoCodesDictionary.FindByNumeric(value.Substring(1));
+			if (iso == null || string.IsNullOrEmpty(iso.Country))
+				return $"{value}  -->  [Invalid Country Code]";
+
+			return $"{value}  -->  {iso.Country} ({iso.Alpha3})";
+		}
+
+		private string EnrichCurrency(string value)
+		{
+			if (value.Length != 4 || value[0] != '0' || !value.All(char.IsDigit))
+				return $"{value}  -->  [Invalid Currency Code]";
+
+			var iso = IsoCodesDictionary.FindByNumeric(value.Substring(1));
+			if (iso == null || string.IsNullOrEmpty(iso.Currency))
+				return $"{value}  -->  [Invalid Currency Code]";
+
+			return string.IsNullOrEmpty(iso.Country)
+				? $"{value}  -->  {iso.Currency} - {iso.CurrencyName}"
+				: $"{value}  -->  {iso.Currency} - {iso.CurrencyName} ({iso.Country})";
+		}
+
+		// 5F56 holds the ISO 3166 alpha-3 code as 3 ASCII characters.
+		private string EnrichCountryAlpha3(string value)
+		{
+			string ascii = HexToAscii(value);
+			if (value.Length != 6 || ascii.StartsWith("("))
+				return $"{value}  -->  [Invalid Country Code]";
+
+			var iso = IsoCodesDictionary.FindByAlpha3(ascii);
+			if (iso == null || string.IsNullOrEmpty(iso.Country))
+				return $"{value}  -->  {ascii} [Invalid Country Code]";
+
+			return $"{value}  -->  {ascii} - {iso.Country}";
 		}
 
 		// ── PRIVATE: STRIP TRAILING 'F' PADDING (BCD PAN) ─────────────────
@@ -601,10 +831,14 @@ namespace TLV_Parser
 		{
 			try
 			{
+				int yy = int.Parse(yymmdd.Substring(0, 2));
+				// EMV Book 4 year window: YY 00-49 => 20YY, 50-99 => 19YY.
+				int year = yy <= 49 ? 2000 + yy : 1900 + yy;
+
 				var d = new DateTime(
-					2000 + int.Parse(yymmdd.Substring(0, 2)),
-						   int.Parse(yymmdd.Substring(2, 2)),
-						   int.Parse(yymmdd.Substring(4, 2)));
+					year,
+					int.Parse(yymmdd.Substring(2, 2)),
+					int.Parse(yymmdd.Substring(4, 2)));
 
 				if (d.Date == DateTime.Today) return "Today";
 				return d.Date > DateTime.Today ? "Future" : "Past";
@@ -821,6 +1055,11 @@ namespace TLV_Parser
 			{ "B018", "B018" },
 			{ "B019", "B019" },
 			{ "B01A", "B01A" },
+			{ "9F57", "Issuer Country Code 2" },
+			{ "9F63", "Offline Counter Initial Value" },
+			{ "9F68", "Card Additional Processes" },
+			{ "DF31", "Contactless Transaction Counter Upper Limit (CLTCUL)" },
+			{ "DF71", "VLP Funds Limit" },
 		};
 	}
 }
