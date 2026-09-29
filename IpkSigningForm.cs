@@ -30,6 +30,7 @@ namespace TLV_Parser
 			cboScheme.Items.Add(SelectPlaceholder);
 			foreach (var s in Schemes) cboScheme.Items.Add(s.Name);
 			cboScheme.SelectedIndex = 0;
+			cboScheme.SelectedIndexChanged += (s, e) => ClearSignInputs();
 
 			btnBrowse.Click       += BtnBrowse_Click;
 			btnBrowseCaKey.Click  += BtnBrowseCaKey_Click;
@@ -39,6 +40,8 @@ namespace TLV_Parser
 
 			txtCaIndex.KeyPress    += (s, e) => FilterHex(e);
 			txtCaIndex.TextChanged += (s, e) => ForceUpper(txtCaIndex);
+
+			InitCreateMode();
 		}
 
 		// ── BROWSE: IPK request ──────────────────────────────────────────
@@ -175,13 +178,21 @@ namespace TLV_Parser
 		private void BtnClear_Click(object sender, EventArgs e)
 		{
 			cboScheme.SelectedIndex = 0;
+			ClearSignInputs();
+			cboScheme.Focus();
+		}
+
+		// Empties every text box in Sign mode, plus the result they produced.
+		// Also runs when the scheme changes, so a request file or CA key pair
+		// chosen for one scheme is not signed under another.
+		private void ClearSignInputs()
+		{
 			txtRequestPath.Clear();
 			txtCaKeyPath.Clear();
 			txtCaIndex.Clear();
 			txtOutput.Clear();
 			lblSavedPath.Text = "";
 			lblSavedPath.Links.Clear();
-			cboScheme.Focus();
 		}
 
 		private void LblSavedPath_Click(object sender, LinkLabelLinkClickedEventArgs e)
@@ -678,7 +689,8 @@ namespace TLV_Parser
 				new() { Name = "MasterCard", Rid = "A000000004" },
 				new() { Name = "Maal",       Rid = "A000000941" },
 				new() { Name = "Jaywan",     Rid = "A000000912" },
-				new() { Name = "Himyan",     Rid = "A000000884" }
+				new() { Name = "Himyan",     Rid = "A000000884" },
+				new() { Name = "UnionPay",   Rid = "A000000333" }
 			};
 		}
 

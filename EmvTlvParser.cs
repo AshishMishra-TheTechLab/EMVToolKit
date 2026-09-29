@@ -16,7 +16,15 @@ namespace TLV_Parser
 			public string TagName { get; set; }
 			public int Length { get; set; }
 			public string Value { get; set; }
+			// Undecoded hex as read from the input. Value is re-derived from
+			// this once the scheme is known, so decoding is scheme-aware.
+			public string RawValue { get; set; }
 			public string Dgi { get; set; }
+			// Length of the enclosing DGI record (bytes) and a running record
+			// number. Set on root nodes only; the formatters use them to print
+			// one "DGI: xxxx, Length: yy" header per record.
+			public int DgiLength { get; set; } = -1;
+			public int RecordIndex { get; set; } = -1;
 			public string Section { get; set; }
 			public int Depth { get; set; }
 			public List<TlvData> Children { get; set; } = new List<TlvData>();
@@ -25,18 +33,100 @@ namespace TLV_Parser
 		// ── CONSTANTS (loaded from EmvTagConfig.json — see EmvTagConfig) ──
 		public readonly string[] SpecialDGIs = EmvTagConfig.Current.SpecialDGIs;
 
-		private readonly string[] _asciiTags = EmvTagConfig.Current.AsciiTags;
-		private readonly string[] _dateTags = EmvTagConfig.Current.DateTags;
-		private readonly string[] _panTags = EmvTagConfig.Current.PanTags;
-		private readonly string[] _countryTags = EmvTagConfig.Current.CountryTags;
-		private readonly string[] _currencyTags = EmvTagConfig.Current.CurrencyTags;
+		// ── SCHEME-AWARE NAMING ──────────────────────────────────────────
+		// Tag names and value decoding come from TagCatalog (JSON files in
+		// <exe>\TagCatalog). The scheme is auto-detected from tag 4F / 84
+		// unless ForcedSchemeName is set.
+		public TagCatalog Catalog { get; set; } = TagCatalog.Current;
+
+		// null = auto-detect; otherwise a scheme name from schemes.json.
+		public string ForcedSchemeName { get; set; }
+
+		// Scheme used for the most recent ParseEmvData call (null = none).
+		public SchemeCatalog Scheme { get; private set; }
+
+		// Human-readable outcome of scheme selection for the status bar.
+		public string SchemeStatus { get; private set; } = "";
 
 		// ── PUBLIC: PARSE EMV DATA ────────────────────────────────────────
 		public List<TlvData> ParseEmvData(string emvData)
 		{
+			var result = ParseRaw(emvData);
+			SelectScheme(result);
+			ApplyScheme(result);
+			return result;
+		}
+
+		// ── SCHEME SELECTION ─────────────────────────────────────────────
+		private void SelectScheme(List<TlvData> items)
+		{
+			if (!string.IsNullOrWhiteSpace(ForcedSchemeName))
+			{
+				Scheme = Catalog.FindByName(ForcedSchemeName);
+				SchemeStatus = Scheme != null
+					? $"Scheme: {Scheme.Name} (manual)"
+					: $"Scheme: '{ForcedSchemeName}' not in schemes.json";
+				return;
+			}
+
+			var hits = new List<(SchemeCatalog Scheme, string Tag)>();
+			CollectAidHits(items, hits);
+
+			if (hits.Count == 0)
+			{
+				Scheme = null;
+				SchemeStatus = "Scheme: not detected (no 4F / 84 in data)";
+				return;
+			}
+
+			var distinct = hits.Select(h => h.Scheme).Distinct().ToList();
+			Scheme = hits[0].Scheme;
+			SchemeStatus = distinct.Count == 1
+				? $"Scheme: {Scheme.Name} (auto from {hits[0].Tag})"
+				: $"Scheme: {Scheme.Name} (auto from {hits[0].Tag}; also saw "
+				  + string.Join(", ", distinct.Skip(1).Select(s => s.Name)) + ")";
+		}
+
+		private void CollectAidHits(List<TlvData> items, List<(SchemeCatalog, string)> hits)
+		{
+			foreach (var tlv in items)
+			{
+				if (tlv.Tag == "4F" || tlv.Tag == "84")
+				{
+					var s = Catalog.FindByAid(tlv.RawValue);
+					if (s != null) hits.Add((s, tlv.Tag));
+				}
+				if (tlv.Children.Count > 0) CollectAidHits(tlv.Children, hits);
+			}
+		}
+
+		// Second pass: names and decoded values with the selected scheme.
+		private void ApplyScheme(List<TlvData> items)
+		{
+			foreach (var tlv in items)
+			{
+				// 9F26 keeps its fixed label (the node carries a raw block,
+				// not a BER value).
+				if (tlv.Tag != "9F26")
+					tlv.TagName = Catalog.ResolveName(tlv.Tag, Scheme);
+
+				tlv.Value = tlv.Tag == "9F26" || tlv.Tag == "9F4B"
+					|| Array.Exists(SpecialDGIs, s => s == tlv.Tag)
+					? tlv.RawValue
+					: EnrichValue(tlv.Tag, tlv.RawValue);
+
+				if (tlv.Children.Count > 0) ApplyScheme(tlv.Children);
+			}
+		}
+
+		// ── PRIVATE: PARSE WITHOUT NAMES / DECODING ──────────────────────
+		private List<TlvData> ParseRaw(string emvData)
+		{
 			var result = new List<TlvData>();
 			if (string.IsNullOrWhiteSpace(emvData))
 				return result;
+
+			int recordIndex = 0;   // one per DGI record, across all sections
 
 			// ── Split into sections BEFORE stripping markers ──────────────────
 			var sectionBlocks = SplitIntoSections(emvData);
@@ -80,25 +170,38 @@ namespace TLV_Parser
 							$"Invalid DGI: '{dgi}' contains non-hexadecimal characters.");
 
 					bool isSpecialDGI = Array.Exists(SpecialDGIs, s => s == dgi);
+					int dgiLength;
 					if (isSpecialDGI)
 					{
+						dgiLength = HexToIntOrMinusOne(tlvData, 0, 2);
 						tlvData = section;
 					}
 					else if (tlvData.StartsWith("81"))
 					{
+						dgiLength = HexToIntOrMinusOne(tlvData, 2, 2);
 						tlvData = tlvData.Substring(4);
 					}
 					else if (tlvData.StartsWith("8200"))
 					{
+						dgiLength = HexToIntOrMinusOne(tlvData, 2, 4);
 						tlvData = tlvData.Substring(6);
 					}
 					else
 					{
+						dgiLength = HexToIntOrMinusOne(tlvData, 0, 2);
 						tlvData = tlvData.Substring(2);
 					}
 
 					// Pass sectionName so TlvData.Section is set correctly
 					var tlvList = ParseTlv(tlvData, dgi, sectionName, depth: 0);
+
+					// Stamp the record header info on this DGI's root nodes.
+					recordIndex++;
+					foreach (var root in tlvList)
+					{
+						root.DgiLength = dgiLength;
+						root.RecordIndex = recordIndex;
+					}
 					result.AddRange(tlvList);
 				}
 			}
@@ -161,9 +264,10 @@ namespace TLV_Parser
 				tlvList.Add(new TlvData
 				{
 					Tag = dgi,
-					TagName = GetTagName(dgi),
+					TagName = dgi,
 					Length = len,
 					Value = val,
+					RawValue = val,
 					Dgi = dgi,
 					Section = section,
 					Depth = depth
@@ -214,6 +318,7 @@ namespace TLV_Parser
 						TagName = "Application Cryptogram",
 						Length = 8,
 						Value = block,
+						RawValue = block,
 						Dgi = dgi,
 						Section = section,
 						Depth = depth
@@ -232,9 +337,10 @@ namespace TLV_Parser
 					tlvList.Add(new TlvData
 					{
 						Tag = tag,
-						TagName = GetTagName(tag),
+						TagName = tag,
 						Length = 2,
 						Value = val,
+						RawValue = val,
 						Dgi = dgi,
 						Section = section,
 						Depth = depth
@@ -257,16 +363,14 @@ namespace TLV_Parser
 				string value = data.Substring(index, valueCharCount);
 				index += valueCharCount;
 
-				// ── Enrich Value ─────────────────────────────────────────
-				string enrichedValue = EnrichValue(tag, value);
-
-				// ── Build node ───────────────────────────────────────────
+				// ── Build node (name + decoding applied in ApplyScheme) ──
 				var tlv = new TlvData
 				{
 					Tag = tag,
-					TagName = GetTagName(tag),
+					TagName = tag,
 					Length = length,
-					Value = enrichedValue,
+					Value = value,
+					RawValue = value,
 					Dgi = dgi,
 					Section = section,
 					Depth = depth
@@ -335,11 +439,12 @@ namespace TLV_Parser
 		private string EnrichValue(string tag, string value)
 		{
 			string tagUp = tag.Trim().ToUpper();
+			TagKind kind = ResolveKind(tagUp);
 
-			if (_asciiTags.Contains(tagUp))
+			if (kind == TagKind.Ascii)
 				return $"{value}  -->  {HexToAscii(value)}";
 
-			if (_dateTags.Contains(tagUp))
+			if (kind == TagKind.Date)
 			{
 				// EMV 5F24/5F25 are n6 BCD: exactly 6 decimal digits (YYMMDD).
 				if (value.Length != 6 || !value.All(char.IsDigit))
@@ -371,16 +476,24 @@ namespace TLV_Parser
 			if (tagUp == "9F07")
 				return EnrichAuc(value);
 
-			if (_countryTags.Contains(tagUp))
+			if (tagUp == "9F0D" || tagUp == "9F0E" || tagUp == "9F0F")
+				return EnrichIac(tagUp, value);
+
+			// Tag 94, plus any scheme tag the catalogue marks as an AFL
+			// (e.g. Maal D8, MasterCard D9 for the contactless interface).
+			if (tagUp == "94" || kind == TagKind.Afl)
+				return EnrichAfl(value);
+
+			if (kind == TagKind.Country)
 				return EnrichCountry(value);
 
-			if (_currencyTags.Contains(tagUp))
+			if (kind == TagKind.Currency)
 				return EnrichCurrency(value);
 
 			if (tagUp == "5F56")
 				return EnrichCountryAlpha3(value);
 
-			if (_panTags.Contains(tagUp))
+			if (kind == TagKind.Pan)
 			{
 				string pan = StripFPadding(value);
 				string state = LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
@@ -392,8 +505,10 @@ namespace TLV_Parser
 		}
 
 		// ── PRIVATE: TRACK 2 EQUIVALENT DATA (TAG 57) ─────────────────────
-		// PAN + 'D' separator + Expiry (YYMM) + Service Code (3) + PVKI (1)
-		// + PVV (4) + iCVV (3) + trailing padding.
+		// ISO 7813: PAN + separator ('D') + Expiry (YYMM) + Service Code (3)
+		// + discretionary data (+ 'F' padding to an even length). The layout
+		// of the discretionary data is the issuer's (PVKI, PVV, CVC/iCVV at a
+		// profile-specific offset), so it is shown whole and not interpreted.
 		private string EnrichTrack2(string value)
 		{
 			string v = value.Trim().ToUpper();
@@ -414,17 +529,16 @@ namespace TLV_Parser
 			string yy = rest.Substring(0, 2);
 			string mm = rest.Substring(2, 2);
 			string svc = rest.Substring(4, 3);
-			string disc = rest.Substring(7);
+			string disc = rest.Substring(7).TrimEnd('F');
+			string padding = rest.Substring(7 + disc.Length);
 
 			var sb = new StringBuilder();
 			sb.Append($"PAN: {FormatPan(pan)}");
+			sb.Append(", Separator: D");
 			sb.Append($", Expiry: {mm}/{yy} (MM/YY)");
 			sb.Append($", Service Code: {svc}");
-
-			if (disc.Length >= 1) sb.Append($", PVKI: {disc.Substring(0, 1)}");
-			if (disc.Length >= 5) sb.Append($", PVV: {disc.Substring(1, 4)}");
-			if (disc.Length >= 8) sb.Append($", iCVV: {disc.Substring(5, 3)}");
-			if (disc.Length > 8) sb.Append($", Padding: {disc.Substring(8)}");
+			sb.Append($", Discretionary Data: {(disc.Length > 0 ? disc : "none")}");
+			if (padding.Length > 0) sb.Append($", Padding: {padding}");
 
 			int month = int.Parse(mm);
 			string state = month < 1 || month > 12
@@ -491,6 +605,137 @@ namespace TLV_Parser
 
 			return $"{value}  -->  "
 				+ (f.Count > 0 ? "Valid for: " + string.Join(" | ", f) : "No usage allowed");
+		}
+
+		// ── PRIVATE: ISSUER ACTION CODES (TAGS 9F0D / 9F0E / 9F0F) ────────
+		// Each IAC is a 5-byte mask over the Terminal Verification Results
+		// (TVR) bits, EMV Book 3 Annex C5. The terminal ANDs the TVR with the
+		// IAC; any matching bit triggers the action that the tag stands for:
+		//   9F0E Denial  → decline offline (AAC)
+		//   9F0F Online  → send the transaction online (ARQC)
+		//   9F0D Default → decline when online was required but unavailable
+		private static readonly string[][] TvrBitNames =
+		{
+			new[] // byte 1, bit 8 → bit 1
+			{
+				"Offline data authentication not performed",
+				"SDA failed",
+				"ICC data missing",
+				"Card on terminal exception file",
+				"DDA failed",
+				"CDA failed",
+				"SDA selected",
+				null
+			},
+			new[] // byte 2
+			{
+				"ICC and terminal have different application versions",
+				"Expired application",
+				"Application not yet effective",
+				"Requested service not allowed for card product",
+				"New card",
+				null, null, null
+			},
+			new[] // byte 3
+			{
+				"Cardholder verification not successful",
+				"Unrecognised CVM",
+				"PIN Try Limit exceeded",
+				"PIN entry required and PIN pad not present or not working",
+				"PIN entry required, PIN pad present, but PIN not entered",
+				"Online PIN entered",
+				null, null
+			},
+			new[] // byte 4
+			{
+				"Transaction exceeds floor limit",
+				"Lower consecutive offline limit exceeded",
+				"Upper consecutive offline limit exceeded",
+				"Transaction selected randomly for online processing",
+				"Merchant forced transaction online",
+				null, null, null
+			},
+			new[] // byte 5
+			{
+				"Default TDOL used",
+				"Issuer authentication failed",
+				"Script processing failed before final GENERATE AC",
+				"Script processing failed after final GENERATE AC",
+				null, null, null, null
+			}
+		};
+
+		private string EnrichIac(string tagUp, string value)
+		{
+			string v = value.Trim().ToUpper();
+
+			if (v.Length != 10 || !IsValidHex(v))
+				return $"{value}  -->  [Invalid IAC]";
+
+			string action = tagUp == "9F0E" ? "Decline offline if"
+						  : tagUp == "9F0F" ? "Go online if"
+						  : "Decline when unable to go online if";
+
+			var f = new List<string>();
+			for (int b = 0; b < 5; b++)
+			{
+				int octet = Convert.ToInt32(v.Substring(b * 2, 2), 16);
+				for (int bit = 7; bit >= 0; bit--)
+				{
+					if ((octet & (1 << bit)) == 0) continue;
+					string name = TvrBitNames[b][7 - bit];
+					f.Add(name ?? $"RFU (byte {b + 1} bit {bit + 1})");
+				}
+			}
+
+			return f.Count > 0
+				? $"{value}  -->  {action}: " + string.Join(" | ", f)
+				: $"{value}  -->  No conditions set";
+		}
+
+		// ── PRIVATE: APPLICATION FILE LOCATOR (TAG 94) ────────────────────
+		// EMV Book 3 §10.2. A list of 4-byte entries telling the terminal which
+		// records to read:
+		//   byte 1  SFI in the top 5 bits (low 3 bits must be 0)
+		//   byte 2  first record number
+		//   byte 3  last record number
+		//   byte 4  how many records, counted from the first, are part of the
+		//           data signed for offline data authentication (SDA/DDA/CDA)
+		// Each record maps to a perso DGI of SFI || record number (EMV CPS),
+		// so the DGI is shown too: it is what appears elsewhere in this output.
+		private string EnrichAfl(string value)
+		{
+			string v = value.Trim().ToUpper();
+
+			if (v.Length == 0 || v.Length % 8 != 0 || !IsValidHex(v))
+				return $"{value}  -->  [Invalid AFL]";
+
+			var entries = new List<string>();
+			for (int i = 0; i < v.Length; i += 8)
+			{
+				int b1    = Convert.ToInt32(v.Substring(i, 2), 16);
+				int first = Convert.ToInt32(v.Substring(i + 2, 2), 16);
+				int last  = Convert.ToInt32(v.Substring(i + 4, 2), 16);
+				int oda   = Convert.ToInt32(v.Substring(i + 6, 2), 16);
+				int sfi   = b1 >> 3;
+
+				bool ok = (b1 & 0x07) == 0 && sfi >= 1 && sfi <= 30
+					   && first >= 1 && last >= first && oda <= last - first + 1;
+				if (!ok)
+					return $"{value}  -->  entry {i / 8 + 1} ({v.Substring(i, 8)}) is malformed [Invalid AFL]";
+
+				string records = first == last
+					? $"record {first} (DGI {sfi:X2}{first:X2})"
+					: $"records {first}-{last} (DGI {sfi:X2}{first:X2}-{sfi:X2}{last:X2})";
+
+				string signed = oda == 0 ? "none signed"
+							  : oda == last - first + 1 ? (oda == 1 ? "signed for offline auth" : "all signed for offline auth")
+							  : $"first {oda} signed for offline auth";
+
+				entries.Add($"SFI {sfi}: {records}, {signed}");
+			}
+
+			return $"{value}  -->  " + string.Join(" | ", entries);
 		}
 
 		// ── PRIVATE: CVM LIST (TAG 8E) ────────────────────────────────────
@@ -659,6 +904,20 @@ namespace TLV_Parser
 			catch { return false; }
 		}
 
+		// ── PRIVATE: SAFE HEX SLICE → INT (for the DGI length header) ─────
+		private int HexToIntOrMinusOne(string data, int start, int count)
+		{
+			if (data == null || start + count > data.Length) return -1;
+			string slice = data.Substring(start, count);
+			if (!IsValidHex(slice)) return -1;
+			try { return Convert.ToInt32(slice, 16); }
+			catch { return -1; }
+		}
+
+		// "34" for one-byte lengths, "0134" style for longer ones.
+		private static string FormatDgiLength(int length) =>
+			length < 0 ? "??" : length <= 0xFF ? length.ToString("X2") : length.ToString("X4");
+
 		// ── PRIVATE: HEX VALIDATION ───────────────────────────────────────
 		private bool IsValidHex(string input, params char[] allowedExtras)
 		{
@@ -679,6 +938,7 @@ namespace TLV_Parser
 		{
 			var sb = new StringBuilder();
 			string lastSection = null;
+			int lastRecord = -1;
 
 			void WriteNode(TlvData tlv)
 			{
@@ -689,7 +949,14 @@ namespace TLV_Parser
 					lastSection = tlv.Section;
 				}
 
-				string indent = new string(' ', tlv.Depth * 2);
+				// One header line per DGI record, then its tags one tab deeper.
+				if (tlv.Depth == 0 && tlv.RecordIndex != lastRecord)
+				{
+					sb.AppendLine($"DGI: {tlv.Dgi}, Length: {FormatDgiLength(tlv.DgiLength)}");
+					lastRecord = tlv.RecordIndex;
+				}
+
+				string indent = new string('\t', tlv.Depth + 1);
 				string tag = tlv.Tag.PadLeft(4);
 				string len = tlv.Length.ToString("X2");
 
@@ -738,6 +1005,7 @@ namespace TLV_Parser
 			//Color colDefault = Color.FromArgb(33, 37, 43);     // dark background
 
 			string lastSection = null;
+			int lastRecord = -1;
 
 			void Append(string text, Color color, bool bold = false)
 			{
@@ -761,7 +1029,18 @@ namespace TLV_Parser
 					lastSection = tlv.Section;
 				}
 
-				string indent = new string(' ', tlv.Depth * 2);
+				// One header line per DGI record, then its tags one tab deeper.
+				if (tlv.Depth == 0 && tlv.RecordIndex != lastRecord)
+				{
+					Append("DGI: ", colDgi, bold: true);
+					Append(tlv.Dgi, columnDgi, bold: true);
+					Append(", Length: ", colDgi, bold: true);
+					Append(FormatDgiLength(tlv.DgiLength), colLength, bold: true);
+					Append(Environment.NewLine, colDefault);
+					lastRecord = tlv.RecordIndex;
+				}
+
+				string indent = new string('\t', tlv.Depth + 1);
 				string len = tlv.Length.ToString("X2");
 
 				Append(indent, colDefault, bold: true);
@@ -862,204 +1141,29 @@ namespace TLV_Parser
 		}
 
 		// ── PUBLIC: TAG NAME LOOKUP ───────────────────────────────────────
-		public string GetTagName(string tag)
+		// Uses the scheme from the most recent parse (or ForcedSchemeName).
+		public string GetTagName(string tag) => Catalog.ResolveName(tag, Scheme);
+
+		// ── PRIVATE: DECODING KIND FOR A TAG ──────────────────────────────
+		// Catalogue entry wins. Tags absent from every catalogue fall back to
+		// the legacy EmvTagConfig.json lists, but only for non-proprietary
+		// tags: a private-class tag (C0–FF, DFxx) must never be decoded on
+		// another scheme's assumption.
+		private TagKind ResolveKind(string tagUp)
 		{
-			if (string.IsNullOrEmpty(tag)) return "Invalid Tag";
-			return _tagNames.TryGetValue(tag.Trim().ToUpper(), out string name)
-				? name
-				: tag.Trim().ToUpper();
+			var entry = Catalog.Resolve(tagUp, Scheme);
+			if (entry != null) return entry.Kind;
+
+			if (TagCatalog.IsPrivateClassTag(tagUp)) return TagKind.Binary;
+
+			var cfg = EmvTagConfig.Current;
+			if (cfg.AsciiTags.Contains(tagUp)) return TagKind.Ascii;
+			if (cfg.DateTags.Contains(tagUp)) return TagKind.Date;
+			if (cfg.PanTags.Contains(tagUp)) return TagKind.Pan;
+			if (cfg.CountryTags.Contains(tagUp)) return TagKind.Country;
+			if (cfg.CurrencyTags.Contains(tagUp)) return TagKind.Currency;
+			return TagKind.Binary;
 		}
 
-		// ── TAG DICTIONARY ────────────────────────────────────────────────
-		private static readonly Dictionary<string, string> _tagNames =
-			new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-		{
-			{ "4F",   "Application Identifier (AID)" },
-			{ "50",   "Application Label" },
-			{ "57",   "Track 2 Equivalent Data" },
-			{ "5A",   "Application PAN" },
-			{ "5F20", "Cardholder Name" },
-			{ "5F24", "Application Expiration Date" },
-			{ "5F25", "Application Effective Date" },
-			{ "5F28", "Issuer Country Code" },
-			{ "5F2A", "Transaction Currency Code" },
-			{ "5F2D", "Language Preference" },
-			{ "5F30", "Service Code" },
-			{ "5F34", "Application PAN Sequence Number" },
-			{ "5F56", "Issuer Country Code (alpha3)" },
-			{ "61",   "Application Template" },
-			{ "6F",   "FCI Template" },
-			{ "70",   "Template (70)" },
-			{ "82",   "Application Interchange Profile (AIP)" },
-			{ "84",   "Dedicated File (DF) Name" },
-			{ "87",   "Application Priority Indicator" },
-			{ "88",   "Short File Identifier (SFI)" },
-			{ "8A",   "Authorization Response Code" },
-			{ "8C",   "CDOL1" },
-			{ "8D",   "CDOL2" },
-			{ "8E",   "CVM List" },
-			{ "8F",   "CA Public Key Index" },
-			{ "90",   "Issuer Public Key Certificate" },
-			{ "92",   "Issuer Public Key Remainder" },
-			{ "94",   "Application File Locator" },
-			{ "95",   "Terminal Verification Results (TVR)" },
-			{ "9A",   "Transaction Date" },
-			{ "9C",   "Transaction Type" },
-			{ "9F02", "Amount Authorized" },
-			{ "9F03", "Amount Other" },
-			{ "9F07", "Application Usage Control" },
-			{ "9F08", "Application Version Number" },
-			{ "9F0D", "Issuer Action Code - Default" },
-			{ "9F0E", "Issuer Action Code - Denial" },
-			{ "9F0F", "Issuer Action Code - Online" },
-			{ "9F10", "Issuer Application Data" },
-			{ "9F11", "Issuer Code Table Index" },
-			{ "9F12", "Application Preferred Name" },
-			{ "9F14", "Counter 1 Lower Limit" },
-			{ "9F17", "PIN Try Counter" },
-			{ "9F1A", "Terminal Country Code" },
-			{ "9F23", "Counter 1 Upper Limit" },
-			{ "9F26", "Application Cryptogram" },
-			{ "9F27", "Cryptogram Information Data" },
-			{ "9F32", "Issuer Public Key Exponent" },
-			{ "9F34", "CVM Results" },
-			{ "9F36", "Application Transaction Counter (ATC)" },
-			{ "9F38", "PDOL" },
-			{ "9F42", "Application Currency Code" },
-			{ "9F46", "ICC Public Key Certificate" },
-			{ "9F47", "ICC Public Key Exponent" },
-			{ "9F49", "DDOL" },
-			{ "9F4A", "Static Data Authentication Tag List" },
-			{ "9F4B", "Signed Dynamic Application Data" },
-			{ "9F4D", "Application Program Identifier" },
-			{ "9F4F", "Log Format" },
-			{ "9F51", "Application Currency Code 2" },
-			{ "9F52", "Application Default Action (ADA)" },
-			{ "9F56", "Issuer Authentication Indicator" },
-			{ "9F5A", "Application Program Identifier (Program ID)" },
-			{ "9F66", "Terminal Transaction Qualifiers (TTQ)" },
-			{ "9F69", "Card Authentication Related Data" },
-			{ "9F6C", "Card Transaction Qualifiers" },
-			{ "9F6E", "FCI Issuer Discretionary Data" },
-			{ "9F70", "Protected Data Envelope 1" },
-			{ "9F71", "Protected Data Envelope 2" },
-			{ "9F72", "Protected Data Envelope 3" },
-			{ "9F73", "Protected Data Envelope 4" },
-			{ "9F74", "Protected Data Envelope 5" },
-			{ "9F75", "Unprotected Data Envelope 1" },
-			{ "9F76", "Unprotected Data Envelope 2" },
-			{ "9F77", "Unprotected Data Envelope 3" },
-			{ "9F78", "Unprotected Data Envelope 4" },
-			{ "9F79", "Unprotected Data Envelope 5" },
-			{ "9F7E", "Application Life Cycle Data" },
-			{ "A5",   "FCI Proprietary Template" },
-			{ "BF0C", "FCI Issuer Discretionary Data" },
-			{ "C3",   "Card Issuer Action Code - Decline" },
-			{ "C4",   "Card Issuer Action Code - Offline" },
-			{ "C5",   "Card Issuer Action Code - Online" },
-			{ "C7",   "CDOL1 Related Data Length" },
-			{ "C8",   "CRM Country Code" },
-			{ "C9",   "CRM Currency Code" },
-			{ "CA",   "Accumulator 1 Lower Limit" },
-			{ "CB",   "Accumulator 1 Upper Limit" },
-			{ "CD",   "Card Issuer Action Code (PayPass) - Default" },
-			{ "CE",   "Card Issuer Action Code (PayPass) - Online" },
-			{ "CF",   "Card Issuer Action Code (PayPass) - Decline" },
-			{ "D1",   "Accumulator 1 Currency Conversion Table" },
-			{ "D2",   "Common Currency Conversion Table" },
-			{ "D3",   "Additional Check Table" },
-			{ "D5",   "Application Control" },
-			{ "D6",   "Default ARPC Response Code" },
-			{ "D7",   "Application Control (PayPass)" },
-			{ "D8",   "AIP (PayPass)" },
-			{ "D9",   "AFL (PayPass)" },
-			{ "DE",   "Log Data Table" },
-			{ "DF11", "Accumulator 1 Control (Contact)" },
-			{ "DF12", "Accumulator 1 Control (Contactless)" },
-			{ "DF14", "Accumulator 2 Control (Contact)" },
-			{ "DF15", "Accumulator 2 Control (Contactless)" },
-			{ "DF16", "Accumulator 2 Currency Code" },
-			{ "DF17", "Accumulator 2 Currency Conversion Table" },
-			{ "DF18", "Accumulator 2 Lower Limit" },
-			{ "DF19", "Accumulator 2 Upper Limit" },
-			{ "DF1A", "Counter 1 Control (Contact)" },
-			{ "DF1B", "Counter 1 Control (Contactless)" },
-			{ "DF1D", "Counter 2 Control (Contact)" },
-			{ "DF1E", "Counter 2 Control (Contactless)" },
-			{ "DF1F", "Counter 2 Lower Limit" },
-			{ "DF21", "Counter 2 Upper Limit" },
-			{ "DF22", "MTA CVM (Contact)" },
-			{ "DF23", "MTA CVM (Contactless)" },
-			{ "DF24", "MTA Currency Code" },
-			{ "DF25", "MTA NoCVM (Contact)" },
-			{ "DF26", "MTA NoCVM (Contactless)" },
-			{ "DF27", "Number of Days Offline Limit" },
-			{ "DF28", "Accumulator 1 CVR Dependency (Contact)" },
-			{ "DF29", "Accumulator 1 CVR Dependency (Contactless)" },
-			{ "DF2A", "Accumulator 2 CVR Dependency (Contact)" },
-			{ "DF2B", "Accumulator 2 CVR Dependency (Contactless)" },
-			{ "DF2C", "Counter 1 CVR Dependency (Contact)" },
-			{ "DF2D", "Counter 1 CVR Dependency (Contactless)" },
-			{ "DF2E", "Counter 2 CVR Dependency (Contact)" },
-			{ "DF2F", "Counter 2 CVR Dependency (Contactless)" },
-			{ "DF30", "Interface Enabling Switch" },
-			{ "DF34", "AC Session Key Counter Limit (Contactless)" },
-			{ "DF36", "PIN Decipherments Error Counter Limit" },
-			{ "DF3C", "CVR Issuer Discretionary Data (Contact)" },
-			{ "DF3D", "CVR Issuer Discretionary Data (Contactless)" },
-			{ "DF3E", "Interface Identifier" },
-			{ "DF3F", "Read Record Filter (Contact)" },
-			{ "DF40", "Read Record Filter (Contactless)" },
-			{ "DF41", "DS Management Control" },
-			{ "DF44", "Key Derivation Index (Contactless)" },
-			{ "DF45", "PIN Try Limit" },
-			{ "8000", "IMK-KEYSET" },
-			{ "8001", "IMK-KEY CL" },
-			{ "8010", "Reference PIN" },
-			{ "8201", "CRT-8201" },
-			{ "8202", "CRT-8202" },
-			{ "8203", "CRT-8203" },
-			{ "8204", "CRT-8204" },
-			{ "8205", "CRT-8205" },
-			{ "9010", "PIN Related Data" },
-			{ "A002", "Common Risk Management Parameters" },
-			{ "A005", "GPO Response" },
-			{ "A006", "ICC IDN (Contact)" },
-			{ "A007", "Application Status and ATC Limit" },
-			{ "A008", "PIN Decipherments Error Counter Limit" },
-			{ "A009", "Application Life Cycle Data" },
-			{ "A00A", "Transaction Parameters" },
-			{ "A00B", "Transaction Parameters B" },
-			{ "A00E", "Transaction Parameters E" },
-			{ "A00F", "Common Currency Conversion Table" },
-			{ "A012", "Risk Management Parameters (Contact)" },
-			{ "A013", "Application Control (Contact)" },
-			{ "A014", "Read Record Filter (Contact)" },
-			{ "A015", "Card Issuer Action Codes (Contact)" },
-			{ "A016", "ICC IDN (Contactless)" },
-			{ "A017", "3DES Key Information (Contact)" },
-			{ "A022", "Risk Management Parameters (Contactless)" },
-			{ "A023", "Application Control (Contactless)" },
-			{ "A024", "Read Record Filter (Contactless)" },
-			{ "A025", "Card Issuer Action Codes (Contactless)" },
-			{ "A027", "3DES Key Information (Contactless)" },
-			{ "B002", "Log Configuration" },
-			{ "B005", "GPO Response" },
-			{ "B011", "B011" },
-			{ "B012", "B012" },
-			{ "B013", "B013" },
-			{ "B014", "B014" },
-			{ "B015", "B015" },
-			{ "B016", "B016" },
-			{ "B017", "B017" },
-			{ "B018", "B018" },
-			{ "B019", "B019" },
-			{ "B01A", "B01A" },
-			{ "9F57", "Issuer Country Code 2" },
-			{ "9F63", "Offline Counter Initial Value" },
-			{ "9F68", "Card Additional Processes" },
-			{ "DF31", "Contactless Transaction Counter Upper Limit (CLTCUL)" },
-			{ "DF71", "VLP Funds Limit" },
-		};
 	}
 }

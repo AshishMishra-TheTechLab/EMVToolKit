@@ -1,0 +1,30 @@
+{
+  "_note": "Visa (VIS / VSDC / qVSDC) proprietary tags. Entries carried over from the previous built-in dictionary plus VIS internal tags. VERIFY against a Visa perso XML and extend; unlisted proprietary tags show as scheme-specific/unnamed.",
+  "tags": [
+    { "tag": "9F4D", "name": "Application Program Identifier (Program ID)" },
+    { "tag": "9F51", "name": "Application Currency Code", "kind": "currency" },
+    { "tag": "9F52", "name": "Application Default Action (ADA)" },
+    { "tag": "9F53", "name": "Consecutive Transaction Limit (International)" },
+    { "tag": "9F54", "name": "Cumulative Total Transaction Amount Limit" },
+    { "tag": "9F55", "name": "Geographic Indicator" },
+    { "tag": "9F56", "name": "Issuer Authentication Indicator" },
+    { "tag": "9F57", "name": "Issuer Country Code 2", "kind": "country" },
+    { "tag": "9F58", "name": "Lower Consecutive Offline Limit" },
+    { "tag": "9F59", "name": "Upper Consecutive Offline Limit" },
+    { "tag": "9F5A", "name": "Application Program Identifier (Program ID)" },
+    { "tag": "9F5C", "name": "Cumulative Total Transaction Amount Upper Limit" },
+    { "tag": "9F63", "name": "Offline Counter Initial Value" },
+    { "tag": "9F68", "name": "Card Additional Processes" },
+    { "tag": "9F6E", "name": "Form Factor Indicator (FFI)" },
+    { "tag": "9F72", "name": "Consecutive Transaction Limit (International - Country)" },
+    { "tag": "9F73", "name": "Currency Conversion Factor" },
+    { "tag": "9F75", "name": "Cumulative Total Transaction Amount Limit - Dual Currency" },
+    { "tag": "9F76", "name": "Secondary Application Currency Code", "kind": "currency" },
+    { "tag": "9F77", "name": "VLP Funds Limit" },
+    { "tag": "9F78", "name": "VLP Single Transaction Limit" },
+    { "tag": "9F79", "name": "VLP Available Funds" },
+    { "tag": "9F7E", "name": "Application Life Cycle Data" },
+    { "tag": "DF31", "name": "Contactless Transaction Counter Upper Limit (CLTCUL)" },
+    { "tag": "DF71", "name": "VLP Funds Limit" }
+  ]
+}

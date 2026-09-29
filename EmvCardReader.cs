@@ -1,0 +1,727 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace TLV_Parser
+{
+	public enum ReadInterface { Auto, Contact, Contactless }
+
+	public sealed class ReadOptions
+	{
+		public ReadInterface Interface = ReadInterface.Auto;
+		public string Amount = "000000000100", Country = "0784", Currency = "0784";
+		public string Date = DateTime.Today.ToString("yyMMdd"), Time = DateTime.Now.ToString("HHmmss");
+		public string? Un;                       // null: random per read
+		public string Ttq = "B6004000";          // 9F66: MSD, qVSDC, EMV contact, online PIN, signature
+		public string? PreferredAid;             // pick this AID when the directory lists several
+		public bool GetData = true;              // GET DATA for ATC, last online ATC, PIN try counter, log format
+		public bool ReadLog = true;              // follow 9F4D: GET DATA 9F4F and the log records
+		public Dictionary<string, string> Terminal = new(StringComparer.OrdinalIgnoreCase);   // terminal data that beats the defaults (tag → hex)
+		public Func<string, string, RsaPublicKey?>? CaLookup;   // (RID, CA index) → CA public key, for offline data authentication
+		// Terminal risk parameters and action codes (EMV Book 3 §10.6, §10.7).
+		public string FloorLimit = "000000000000";   // zero: every amount goes online, as most test terminals are set
+		public string TacDenial = "0010000000", TacOnline = "DC4004F800", TacDefault = "DC4000A800";
+	}
+
+	public enum StageStatus { Pass, Fail, Warn, Info, NotRun }
+
+	public sealed class StageResult
+	{
+		public string Name = "", Summary = "";
+		public StageStatus Status;
+		public readonly List<string> Evidence = new();
+	}
+
+	public sealed class CardLogEntry
+	{
+		public int Record;
+		public string Hex = "";
+		public readonly List<(string Tag, string Value)> Fields = new();
+	}
+
+	public sealed class CardReadResult
+	{
+		public string Reader = "", Atr = "", Interface = "", Aid = "", Label = "";
+		public string Fci = "";                  // inside 6F
+		public string PdolData = "";             // what went into the GPO (for the CDA hash)
+		public string Tvr = "0000000000";        // terminal verification results built up by the terminal-side stages
+		public string TerminalDecision = "", DefaultDecision = "";   // ARQC / TC / AAC from terminal action analysis; what to do when unable to go online
+		public string LogFormat = "";            // 9F4F
+		public readonly List<CardLogEntry> Log = new();
+		public RsaPublicKey? IssuerKey, IccKey;  // recovered by offline data authentication when a CA key was available
+		public bool? OdaVerified;                // null: not attempted
+		public readonly List<EmvCardReader.DataCheck> DataChecks = new();   // PAN / expiry / name points, each with a verdict
+		public readonly List<string> OdaLines = new();
+
+		// Section headers in the trace, remembered so a stage can show its own lines.
+		public readonly List<(string Title, int Start)> Sections = new();
+		public void Section(string title)
+		{
+			Trace.Add("");
+			Trace.Add($"──── {title} ────");
+			Sections.Add((title, Trace.Count));
+		}
+		public List<string> SectionLines(string title)
+		{
+			int i = Sections.FindIndex(s => s.Title == title);
+			if (i < 0) return new List<string>();
+			int start = Sections[i].Start, end = i + 1 < Sections.Count ? Sections[i + 1].Start - 2 : Trace.Count;
+			return Trace.GetRange(start, Math.Max(0, end - start)).ToList();
+		}
+
+		// One row per step of the read / transaction, the way a test tool
+		// reports them, with a clear verdict each.
+		public readonly List<StageResult> Stages = new();
+		public StageResult Stage(string name, StageStatus status, string summary, string? sectionTitle = null)
+		{
+			var s = new StageResult { Name = name, Status = status, Summary = summary };
+			if (sectionTitle != null) s.Evidence.AddRange(SectionLines(sectionTitle));
+			Stages.Add(s);
+			return s;
+		}
+		public string Aip = "", Afl = "";
+		public string GpoResponse = "";          // 82 + 94 (+ the rest of a 77 template)
+		public string Un = "";                   // 9F37 used in the PDOL (and the CDOLs of a transaction)
+		public readonly List<string> Aids = new();
+		public readonly Dictionary<string, string> AidLabels = new(StringComparer.OrdinalIgnoreCase);   // AID → application label from the directory
+		public readonly List<(int Sfi, int Rec, string Hex)> Records = new();
+		public readonly Dictionary<string, string> Data = new();   // GET DATA results, tag → value
+		public readonly List<string> Trace = new();
+		public readonly List<string> Warnings = new();
+		public string Perso = "";                // the read image in XEMV DGI form
+		public CardImage? Image;
+	}
+
+	// Walks an EMV card the way a terminal does, up to and including the
+	// records, and turns what it read into the parser's XEMV format so the
+	// other tabs can work on it. No GENERATE AC: nothing on the card changes.
+	public static partial class EmvCardReader
+	{
+		public const string PpseName = "2PAY.SYS.DDF01", PseName = "1PAY.SYS.DDF01";
+
+		public static CardReadResult Read(ICardTransport card, ReadOptions opt, TagCatalog? catalog = null)
+		{
+			var r = new CardReadResult { Reader = card.Name, Atr = card.Atr };
+			r.Section("RESET");
+			r.Trace.Add($"Reader  {card.Name}");
+			r.Trace.Add($"ATR     {card.Atr}");
+			r.Trace.AddRange(AtrDecoder.Decode(card.Atr).Select(l => "  " + l));
+			catalog ??= TagCatalog.Current;
+
+			// 1. Directory: PPSE for contactless, PSE for contact, then the RIDs
+			//    of the known schemes by partial selection.
+			r.Section("APPLICATION SELECTION");
+			var order = opt.Interface switch
+			{
+				ReadInterface.Contact => new[] { PseName, PpseName },
+				ReadInterface.Contactless => new[] { PpseName, PseName },
+				_ => new[] { PpseName, PseName }
+			};
+			foreach (var name in order)
+			{
+				var (resp, sw) = Select(card, r, Encoding.ASCII.GetBytes(name), $"SELECT {name}");
+				if (sw != "9000") continue;
+				r.Interface = name == PpseName ? "contactless" : "contact";
+				if (name == PpseName) ListPpse(resp, r);
+				else ListPse(card, resp, r);
+				if (r.Aids.Count > 0) break;
+			}
+			if (r.Aids.Count == 0)
+			{
+				r.Warnings.Add("No payment directory (PPSE/PSE) with applications; trying the known scheme RIDs.");
+				foreach (var s in catalog.Schemes)
+				{
+					var (resp, sw) = Select(card, r, HexUtil.Bytes(s.Rid), $"SELECT RID {s.Rid} ({s.Name}, partial)");
+					if (sw != "9000") continue;
+					string? aid = Ber.Find(Ber.Inner6F(resp), "84");
+					if (aid != null) { r.Aids.Add(aid); break; }
+				}
+			}
+			if (r.Aids.Count == 0) throw new CardReadException("The card has no payment application this tool knows how to select.", r);
+			if (r.Interface == "") r.Interface = opt.Interface == ReadInterface.Contact ? "contact" : opt.Interface == ReadInterface.Contactless ? "contactless" : "unknown";
+			r.Trace.Add("Applications: " + string.Join(", ", r.Aids.Select(a => r.AidLabels.TryGetValue(a, out var l) && l.Length > 0 ? $"{a} ({l})" : a)));
+
+			// 2. SELECT AID
+			r.Aid = opt.PreferredAid != null && r.Aids.Contains(opt.PreferredAid, StringComparer.OrdinalIgnoreCase) ? opt.PreferredAid : r.Aids[0];
+			var (fciResp, fciSw) = Select(card, r, HexUtil.Bytes(r.Aid), $"SELECT AID {r.Aid}");
+			if (fciSw != "9000") throw new CardReadException($"SELECT AID {r.Aid} failed with {fciSw}.", r);
+			r.Fci = Ber.Inner6F(fciResp);
+			string a5 = Ber.Find(r.Fci, "A5") ?? r.Fci;   // proprietary template holds the label and PDOL
+			r.Label = Ber.Find(a5, "50") is { } lbl ? Ascii(lbl) : "";
+
+			// 3. Transaction log, if the FCI names one (9F4D: SFI, number of records)
+			if (opt.ReadLog && Ber.Find(Ber.Find(a5, "BF0C") ?? "", "9F4D") is { Length: 4 } logEntry)
+				ReadTransactionLog(card, r, logEntry, catalog);
+
+			// 4. GET PROCESSING OPTIONS with the PDOL filled from terminal defaults
+			r.Section("GET PROCESSING OPTIONS");
+			string pdol = Ber.Find(a5, "9F38") ?? "";
+			r.Un = opt.Un ?? NewUn();               // one unpredictable number for the whole transaction
+			string pdolData = FillDol(pdol, opt, r.Un, r);
+			r.PdolData = pdolData;
+			string gpoData = "83" + HexUtil.BerLength(pdolData.Length / 2) + pdolData;
+			var (gpoResp, gpoSw) = Send(card, r, "GET PROCESSING OPTIONS", "80A80000" + (gpoData.Length / 2).ToString("X2") + gpoData + "00");
+			if (gpoSw != "9000") throw new CardReadException($"GET PROCESSING OPTIONS failed with {gpoSw}" + (gpoSw == "6985" ? " (conditions of use not satisfied: the card declined the terminal profile in the PDOL data)" : "") + ".", r);
+			ParseGpo(gpoResp, r);
+			r.Trace.Add($"  AIP {r.Aip}: {AipText(r.Aip)}");
+			r.Trace.Add($"  AFL {r.Afl}: {AflText(r.Afl)}");
+
+			// 5. READ RECORD for every AFL entry
+			r.Section("READ RECORDS");
+			if (r.Afl.Length % 8 == 0)
+			{
+				for (int i = 0; i + 8 <= r.Afl.Length; i += 8)
+				{
+					int sfi = Convert.ToInt32(r.Afl.Substring(i, 2), 16) >> 3;
+					int first = Convert.ToInt32(r.Afl.Substring(i + 2, 2), 16), last = Convert.ToInt32(r.Afl.Substring(i + 4, 2), 16);
+					for (int rec = first; rec <= last; rec++)
+					{
+						var (recResp, recSw) = Send(card, r, $"READ RECORD SFI {sfi} record {rec}", $"00B2{rec:X2}{(sfi << 3) | 4:X2}00");
+						if (recSw != "9000") { r.Warnings.Add($"READ RECORD SFI {sfi} record {rec} failed with {recSw}."); continue; }
+						r.Records.Add((sfi, rec, recResp));
+					}
+				}
+			}
+			else if (r.Afl.Length > 0) r.Warnings.Add($"AFL {r.Afl} is not a multiple of 4 bytes; no records read.");
+
+			// 6. GET DATA: the standard counters, then what the scheme's applet exposes
+			var scheme = catalog.FindByAid(r.Aid);
+			if (opt.GetData)
+			{
+				r.Section("GET DATA");
+				var tags = new List<string> { "9F36", "9F13", "9F17" };
+				if (r.LogFormat.Length == 0) tags.Add("9F4F");
+				tags.AddRange(SchemeGetDataTags(scheme?.Name));
+				foreach (var tag in tags)
+				{
+					var (resp, sw) = Send(card, r, $"GET DATA {tag} ({catalog.ResolveName(tag, scheme)})", $"80CA{tag}00");
+					if (sw == "9000" && resp.Length > 0) r.Data[tag] = Ber.Find(resp, tag) ?? resp;
+				}
+				if (r.Data.TryGetValue("DF13", out var df13) && scheme?.Name is "Jaywan")
+					r.Trace.AddRange(IadDecoder.ApplicationControlRuPay(df13).Select(l => "  " + l));
+			}
+
+			r.Perso = BuildPerso(r);
+			try
+			{
+				var parser = new EmvTlvParser { Catalog = catalog };
+				r.Image = CardImage.Build(parser.ParseEmvData(r.Perso), parser.Scheme);
+			}
+			catch (Exception ex) { r.Warnings.Add("The read data could not be parsed as an image: " + ex.Message); }
+
+			// 7. Offline data authentication: the certificate chain under the
+			//    scheme CA the card names, giving the ICC key CDA needs.
+			if (r.Image != null) OfflineDataAuthentication(r, opt);
+
+			// 8. Verdict per stage
+			r.Stage("Reset and ATR", StageStatus.Info, $"ATR {r.Atr}", "RESET");
+			r.Stage("Application selection", StageStatus.Pass,
+				$"{r.Interface}: {r.Aid}{(r.Label.Length > 0 ? " (" + r.Label + ")" : "")}{(r.Aids.Count > 1 ? $", {r.Aids.Count} applications listed" : "")}", "APPLICATION SELECTION");
+			if (r.Sections.Any(s => s.Title == "TRANSACTION LOG"))
+				r.Stage("Transaction log", r.Log.Count > 0 ? StageStatus.Pass : StageStatus.Warn,
+					r.Log.Count > 0 ? $"{r.Log.Count} record(s) read{(r.LogFormat.Length > 0 ? ", decoded with 9F4F" : ", raw (no 9F4F)")}" : "Log named in the FCI but no record could be read", "TRANSACTION LOG");
+			else r.Stage("Transaction log", StageStatus.NotRun, "Card has no log entry (9F4D)");
+			int missing = r.Warnings.Count(w => w.StartsWith("READ RECORD"));
+			r.Stage("GPO and records", missing == 0 ? StageStatus.Pass : StageStatus.Fail,
+				$"AIP {r.Aip}, {r.Records.Count} record(s) read{(missing > 0 ? $", {missing} failed" : "")}", "READ RECORDS");
+			r.Stages[^1].Evidence.InsertRange(0, r.SectionLines("GET PROCESSING OPTIONS"));
+			if (opt.GetData) r.Stage("GET DATA", StageStatus.Info, string.Join(", ", r.Data.Select(d => $"{d.Key} {d.Value}")), "GET DATA");
+			if (r.Image != null) CardholderDataChecks(r);
+			if (r.Image != null) ProcessingRestrictions(r, opt);
+			r.Stage("Offline data authentication",
+				r.OdaVerified == true ? StageStatus.Pass : r.OdaVerified == false ? StageStatus.Fail : r.Warnings.Any(w => w.StartsWith("CA key")) ? StageStatus.Warn : StageStatus.NotRun,
+				r.OdaVerified == true ? string.Join(", ", r.OdaLines) + (r.IccKey != null ? $"; ICC key {r.IccKey.Bytes * 8}-bit recovered" : "")
+				: r.OdaVerified == false ? string.Join(", ", r.OdaLines)
+				: r.Warnings.FirstOrDefault(w => w.StartsWith("CA key")) ?? "No certificates on the card", "OFFLINE DATA AUTHENTICATION");
+			if (r.OdaVerified == false) SetTvr(r, 1, r.Image?.First("93") != null ? Tvr1SdaFailed : Tvr1DdaFailed);
+			else if (r.OdaVerified == null && r.Image?.First("8F") != null) SetTvr(r, 1, Tvr1OdaNotPerformed);
+			if (r.Image != null)
+			{
+				TerminalRiskManagement(r, opt);
+				r.TerminalDecision = TerminalActionAnalysis(r, opt);
+			}
+			return r;
+		}
+
+		// ── Cardholder data: PAN, expiry, name ───────────────────────────
+		// The points a personalisation check looks at first: a Luhn-valid PAN
+		// that agrees with track 2, an expiry that is a real date in the
+		// future and agrees with track 2, and a cardholder name in the ISO
+		// 7813 form SURNAME/FIRST NAME, i.e. with the "/" separator.
+		public sealed class DataCheck
+		{
+			public string Point = "", Value = "", Note = "";
+			public bool Ok;
+		}
+
+		private static void CardholderDataChecks(CardReadResult r)
+		{
+			var img = r.Image!;
+			var checks = new List<DataCheck>();
+			r.Section("CARDHOLDER DATA");
+
+			// PAN
+			string? pan = img.PanDigits;
+			string? t2 = img.Track2?.ToUpperInvariant();
+			string? t2Pan = t2 != null && t2.IndexOf('D') is var sep && sep > 0 ? t2.Substring(0, sep) : null;
+			if (pan == null) checks.Add(new DataCheck { Point = "Card number (5A)", Value = "absent", Ok = false, Note = "no PAN in the records" });
+			else
+			{
+				bool digits = pan.All(char.IsDigit), len = pan.Length is >= 12 and <= 19, luhn = digits && CertificationEngine.Luhn(pan);
+				checks.Add(new DataCheck
+				{
+					Point = "Card number (5A)", Value = pan, Ok = digits && len && luhn,
+					Note = !digits ? "not all digits" : !len ? $"{pan.Length} digits, expected 12-19" : !luhn ? "Luhn check digit wrong" : "Luhn OK"
+				});
+				if (t2Pan != null)
+					checks.Add(new DataCheck { Point = "Card number in track 2 (57)", Value = t2Pan, Ok = t2Pan == pan, Note = t2Pan == pan ? "same as 5A" : "differs from 5A" });
+			}
+
+			// Expiry
+			string? exp = img.Expiry;
+			if (exp == null) checks.Add(new DataCheck { Point = "Expiry (5F24)", Value = "absent", Ok = false, Note = "no expiry date in the records" });
+			else
+			{
+				bool parsed = exp.Length == 6 && exp.All(char.IsDigit)
+					&& int.TryParse(exp.Substring(2, 2), out int mm) && mm is >= 1 and <= 12
+					&& int.TryParse(exp.Substring(4, 2), out int dd) && dd is >= 1 and <= 31;
+				DateTime? date = null;
+				if (parsed)
+				{
+					int y = 2000 + int.Parse(exp.Substring(0, 2)), m = int.Parse(exp.Substring(2, 2)), d = int.Parse(exp.Substring(4, 2));
+					if (d <= DateTime.DaysInMonth(y, m)) date = new DateTime(y, m, d);
+				}
+				bool future = date != null && date.Value.Date >= DateTime.Today;
+				checks.Add(new DataCheck
+				{
+					Point = "Expiry (5F24)", Value = exp, Ok = date != null && future,
+					Note = date == null ? "not a valid YYMMDD date" : !future ? $"expired on {date:yyyy-MM-dd}" : $"valid until {date:yyyy-MM-dd}"
+				});
+				if (t2 != null && t2.IndexOf('D') is var s2 && s2 > 0 && t2.Length >= s2 + 5)
+				{
+					string t2Exp = t2.Substring(s2 + 1, 4);
+					checks.Add(new DataCheck { Point = "Expiry in track 2 (57)", Value = t2Exp, Ok = t2Exp == exp.Substring(0, 4), Note = t2Exp == exp.Substring(0, 4) ? "same YYMM as 5F24" : "differs from 5F24" });
+				}
+				if (img.Effective is { Length: 6 } eff && eff.All(char.IsDigit) && date != null)
+				{
+					bool okEff = string.CompareOrdinal(eff, exp) <= 0;
+					checks.Add(new DataCheck { Point = "Effective date (5F25)", Value = eff, Ok = okEff, Note = okEff ? "not after the expiry" : "after the expiry date" });
+				}
+			}
+
+			// Cardholder name
+			string? nameHex = img.First("5F20");
+			if (nameHex == null) checks.Add(new DataCheck { Point = "Cardholder name (5F20)", Value = "absent", Ok = false, Note = "no name in the records" });
+			else
+			{
+				string name;
+				try { name = Encoding.ASCII.GetString(HexUtil.Bytes(nameHex)); } catch { name = ""; }
+				bool ascii = name.Length > 0 && name.All(c => c >= 0x20 && c < 0x7F);
+				bool separator = name.Contains('/');
+				bool blank = name.Trim().Length == 0 || name.Trim('/', ' ').Length == 0;
+				checks.Add(new DataCheck
+				{
+					Point = "Cardholder name (5F20)", Value = name.TrimEnd(), Ok = ascii && separator && !blank,
+					Note = !ascii ? "not printable ASCII" : blank ? "empty" : !separator ? "NO SEPARATOR: expected SURNAME/FIRST NAME with \"/\"" : "surname/first-name separator present"
+				});
+			}
+
+			foreach (var c in checks) r.Trace.Add($"  {(c.Ok ? "OK  " : "FAIL")} {c.Point}: {c.Value} — {c.Note}");
+			r.DataChecks.AddRange(checks);
+			var failed = checks.Where(c => !c.Ok).ToList();
+			r.Stage("Cardholder data", failed.Count == 0 ? StageStatus.Pass : StageStatus.Fail,
+				failed.Count == 0 ? "PAN, expiry and cardholder name are well formed and consistent"
+					: string.Join("; ", failed.Select(c => $"{c.Point}: {c.Note}")), "CARDHOLDER DATA");
+		}
+
+		// ── Transaction log (Book 3 §10.3 / Book 4 §6.5) ─────────────────
+		private static void ReadTransactionLog(ICardTransport card, CardReadResult r, string logEntry, TagCatalog catalog)
+		{
+			r.Section("TRANSACTION LOG");
+			int sfi = Convert.ToInt32(logEntry.Substring(0, 2), 16), max = Convert.ToInt32(logEntry.Substring(2, 2), 16);
+			r.Trace.Add($"Log entry 9F4D {logEntry}: SFI {sfi}, up to {max} records");
+			var (fmt, fmtSw) = Send(card, r, "GET DATA 9F4F (Log Format)", "80CA9F4F00");
+			if (fmtSw == "9000") { r.LogFormat = Ber.Find(fmt, "9F4F") ?? fmt; r.Data["9F4F"] = r.LogFormat; }
+			else r.Warnings.Add($"Log format (9F4F) not available: {fmtSw} ({SwText(fmtSw)}); records are shown raw.");
+
+			for (int rec = 1; rec <= max; rec++)
+			{
+				var (resp, sw) = Send(card, r, $"READ RECORD log SFI {sfi} record {rec}", $"00B2{rec:X2}{(sfi << 3) | 4:X2}00");
+				if (sw != "9000")
+				{
+					if (rec == 1) r.Warnings.Add($"Log record 1 not readable: {sw} ({SwText(sw)}).");
+					break;
+				}
+				var entry = new CardLogEntry { Record = rec, Hex = resp };
+				if (r.LogFormat.Length > 0)
+				{
+					int i = 0;
+					foreach (var (tag, len) in DolEntries(r.LogFormat))
+					{
+						if (i + len * 2 > resp.Length) break;
+						entry.Fields.Add((tag, resp.Substring(i, len * 2)));
+						i += len * 2;
+					}
+					r.Trace.Add("  " + string.Join("  ", entry.Fields.Select(f => $"{f.Tag} {catalog.ResolveName(f.Tag, null)} {f.Value}")));
+				}
+				r.Log.Add(entry);
+			}
+			r.Trace.Add(r.Log.Count == 0 ? "No log records read." : $"{r.Log.Count} log record(s).");
+		}
+
+		public static IEnumerable<(string Tag, int Len)> DolEntries(string dol)
+		{
+			int i = 0;
+			while (i + 2 <= dol.Length)
+			{
+				string tag = dol.Substring(i, 2); i += 2;
+				if ((Convert.ToInt32(tag, 16) & 0x1F) == 0x1F)
+					while (i + 2 <= dol.Length) { tag += dol.Substring(i, 2); i += 2; if ((Convert.ToInt32(tag.Substring(tag.Length - 2), 16) & 0x80) == 0) break; }
+				if (i + 2 > dol.Length) yield break;
+				int len = Convert.ToInt32(dol.Substring(i, 2), 16); i += 2;
+				yield return (tag.ToUpperInvariant(), len);
+			}
+		}
+
+		// Proprietary data objects worth a GET DATA per scheme.
+		public static IEnumerable<string> SchemeGetDataTags(string? scheme) => scheme switch
+		{
+			"Jaywan" => new[] { "DF13", "DF34", "DF3B" },
+			"MasterCard" => new[] { "9F6E", "9F7E" },
+			"Visa" => new[] { "9F7F" },
+			_ => Array.Empty<string>()
+		};
+
+		// ── Offline data authentication on the read image ─────────────────
+		private static void OfflineDataAuthentication(CardReadResult r, ReadOptions opt)
+		{
+			var img = r.Image!;
+			r.Section("OFFLINE DATA AUTHENTICATION");
+			r.Trace.Add($"AIP {r.Aip}: {AipText(r.Aip)}");
+			string? index = img.First("8F");
+			string rid = r.Aid.Length >= 10 ? r.Aid.Substring(0, 10) : "";
+			if (index == null || img.First("90") == null) { r.Trace.Add("No CA index (8F) / issuer certificate (90): the card offers no offline data authentication."); return; }
+			var ca = opt.CaLookup?.Invoke(rid, index);
+			if (ca == null)
+			{
+				r.Trace.Add($"CA public key RID {rid} index {index} is not in the CA dictionary: certificates not verified, CDA not possible.");
+				r.Warnings.Add($"CA key RID {rid} index {index} missing: add it under CA keys to verify the certificates and run CDA.");
+				return;
+			}
+			r.Trace.Add($"CA public key RID {rid} index {index}: {ca.Bytes * 8}-bit, exponent {ca.ExponentHex}");
+
+			var issuer = EmvCertificates.VerifyIssuerCert(ca, img.First("90")!, img.First("92") ?? "", img.First("9F32") ?? "03", img.PanDigits ?? "");
+			r.Trace.Add($"[Issuer certificate 90] {(issuer.Verified ? "VERIFIED" : "FAILED")}");
+			r.Trace.AddRange(issuer.Lines.Select(l => "  " + l));
+			r.Trace.AddRange(issuer.Problems.Select(p => "  ! " + p));
+			r.OdaLines.Add($"Issuer certificate {(issuer.Verified ? "verified" : "FAILED")}");
+			if (!issuer.Verified || issuer.Key == null) { r.OdaVerified = false; return; }
+			r.IssuerKey = issuer.Key;
+
+			var notes = new List<string>();
+			string staticData = img.StaticDataToBeAuthenticated(r.Afl, r.Aip, notes);
+			r.Trace.AddRange(notes.Select(n => "  static data: " + n));
+			if (img.First("93") is { } ssad)
+			{
+				var s = EmvCertificates.VerifySsad(issuer.Key, ssad, staticData);
+				r.Trace.Add($"[Signed static application data 93] {(s.Verified ? "VERIFIED" : "FAILED")}");
+				r.Trace.AddRange(s.Lines.Select(l => "  " + l));
+				r.Trace.AddRange(s.Problems.Select(p => "  ! " + p));
+				r.OdaLines.Add($"SSAD {(s.Verified ? "verified" : "FAILED")}");
+				r.OdaVerified = s.Verified;
+			}
+			if (img.First("9F46") is { } cert9F46)
+			{
+				var icc = EmvCertificates.VerifyIccCert(issuer.Key, cert9F46, img.First("9F48") ?? "", img.First("9F47") ?? "03", staticData, img.PanDigits ?? "");
+				if (!icc.Verified)
+				{
+					// Not signed over the AFL-flagged records + AIP as read: search
+					// every static-data set the card could have been signed over.
+					var tried = new List<string>();
+					foreach (var (label, data) in CertificationEngine.StaticDataCandidates(img))
+					{
+						var alt = EmvCertificates.VerifyIccCert(issuer.Key, cert9F46, img.First("9F48") ?? "", img.First("9F47") ?? "03", data, img.PanDigits ?? "");
+						if (alt.Verified) { icc = alt; r.Trace.Add($"[ICC certificate 9F46] signs {label}, not the AFL-flagged records as read"); break; }
+						tried.Add(label);
+					}
+					if (!icc.Verified)
+					{
+						r.Trace.Add("  Static data sets tried without a match:");
+						r.Trace.AddRange(tried.Select(t => "    - " + t));
+					}
+				}
+				r.Trace.Add($"[ICC certificate 9F46] {(icc.Verified ? "VERIFIED" : "FAILED")}");
+				r.Trace.AddRange(icc.Lines.Select(l => "  " + l));
+				r.Trace.AddRange(icc.Problems.Select(p => "  ! " + p));
+				if (icc.Key != null) r.Trace.Add($"  ICC public key modulus {icc.Key.ModulusHex}");
+				r.OdaLines.Add($"ICC certificate {(icc.Verified ? "verified" : "FAILED")}");
+				r.OdaVerified = icc.Verified && r.OdaVerified != false;
+				if (icc.Verified) r.IccKey = icc.Key;
+			}
+			else if (img.First("93") == null) { r.Trace.Add("No ICC certificate (9F46) and no SSAD (93)."); }
+		}
+
+		public static string AipText(string aip)
+		{
+			if (aip.Length != 4) return "?";
+			int b1 = Convert.ToInt32(aip.Substring(0, 2), 16), b2 = Convert.ToInt32(aip.Substring(2, 2), 16);
+			var f = new List<string>();
+			if ((b1 & 0x40) != 0) f.Add("SDA");
+			if ((b1 & 0x20) != 0) f.Add("DDA");
+			if ((b1 & 0x10) != 0) f.Add("cardholder verification");
+			if ((b1 & 0x08) != 0) f.Add("terminal risk management");
+			if ((b1 & 0x04) != 0) f.Add("issuer authentication (EXTERNAL AUTHENTICATE)");
+			if ((b1 & 0x01) != 0) f.Add("CDA");
+			if ((b2 & 0x80) != 0) f.Add("EMV mode (contactless)");
+			if ((b2 & 0x01) != 0) f.Add("relay resistance");
+			return f.Count == 0 ? "no features flagged" : string.Join(", ", f);
+		}
+
+		public static string AflText(string afl)
+		{
+			if (afl.Length == 0 || afl.Length % 8 != 0) return afl.Length == 0 ? "none" : "malformed";
+			var parts = new List<string>();
+			for (int i = 0; i < afl.Length; i += 8)
+			{
+				int sfi = Convert.ToInt32(afl.Substring(i, 2), 16) >> 3, first = Convert.ToInt32(afl.Substring(i + 2, 2), 16), last = Convert.ToInt32(afl.Substring(i + 4, 2), 16), oda = Convert.ToInt32(afl.Substring(i + 6, 2), 16);
+				parts.Add($"SFI {sfi} records {first}-{last}" + (oda > 0 ? $" ({oda} signed)" : ""));
+			}
+			return string.Join("; ", parts);
+		}
+
+		// ── Directory parsing ────────────────────────────────────────────
+		private static void ListPpse(string fci, CardReadResult r)
+		{
+			string inner = Ber.Inner6F(fci);
+			string a5 = Ber.Find(inner, "A5") ?? inner;
+			string bf0c = Ber.Find(a5, "BF0C") ?? a5;
+			foreach (var entry in Ber.All(bf0c, "61")) AddEntry(entry, r);
+		}
+
+		private static void AddEntry(string entry61, CardReadResult r)
+		{
+			if (Ber.Find(entry61, "4F") is not { } aid || r.Aids.Contains(aid, StringComparer.OrdinalIgnoreCase)) return;
+			r.Aids.Add(aid);
+			if (Ber.Find(entry61, "50") is { } label) r.AidLabels[aid] = Ascii(label);
+		}
+
+		private static void ListPse(ICardTransport card, string fci, CardReadResult r)
+		{
+			string a5 = Ber.Find(Ber.Inner6F(fci), "A5") ?? "";
+			string? sfiHex = Ber.Find(a5, "88");
+			if (sfiHex == null) return;
+			int sfi = Convert.ToInt32(sfiHex, 16);
+			for (int rec = 1; rec <= 10; rec++)
+			{
+				var (resp, sw) = Send(card, r, $"READ RECORD PSE SFI {sfi} record {rec}", $"00B2{rec:X2}{(sfi << 3) | 4:X2}00");
+				if (sw != "9000") break;
+				string body = Ber.Find(resp, "70") ?? resp;
+				foreach (var entry in Ber.All(body, "61")) AddEntry(entry, r);
+			}
+		}
+
+		// ── GPO ──────────────────────────────────────────────────────────
+		private static void ParseGpo(string resp, CardReadResult r)
+		{
+			if (resp.StartsWith("80", StringComparison.OrdinalIgnoreCase))
+			{
+				string body = Ber.Find(resp, "80") ?? "";
+				if (body.Length < 4) throw new CardReadException("GPO format 1 response is too short.", r);
+				r.Aip = body.Substring(0, 4);
+				r.Afl = body.Substring(4);
+				r.GpoResponse = Ber.Make("82", r.Aip) + (r.Afl.Length > 0 ? Ber.Make("94", r.Afl) : "");
+			}
+			else if (resp.StartsWith("77", StringComparison.OrdinalIgnoreCase))
+			{
+				string body = Ber.Find(resp, "77") ?? "";
+				r.Aip = Ber.Find(body, "82") ?? "";
+				r.Afl = Ber.Find(body, "94") ?? "";
+				r.GpoResponse = body;
+			}
+			else throw new CardReadException($"GPO response starts with {resp.Substring(0, Math.Min(2, resp.Length))}, expected 80 or 77.", r);
+		}
+
+		// PDOL / DOL filling from terminal defaults; unknown tags are zeros.
+		public static string FillDol(string dol, ReadOptions opt, CardReadResult? r = null) => FillDol(dol, opt, opt.Un ?? NewUn(), r);
+
+		public static string NewUn() => HexUtil.Hex(RandomNumberGenerator.GetBytes(4));
+
+		// overrides: values decided during the transaction (91 issuer
+		// authentication data, 8A response code) that beat the defaults.
+		public static string FillDol(string dol, ReadOptions opt, string un, CardReadResult? r, IDictionary<string, string>? overrides = null)
+		{
+			var sb = new StringBuilder();
+			int i = 0;
+			while (i + 2 <= dol.Length)
+			{
+				string tag = dol.Substring(i, 2); i += 2;
+				if ((Convert.ToInt32(tag, 16) & 0x1F) == 0x1F)
+				{
+					while (i + 2 <= dol.Length) { tag += dol.Substring(i, 2); i += 2; if ((Convert.ToInt32(tag.Substring(tag.Length - 2), 16) & 0x80) == 0) break; }
+				}
+				if (i + 2 > dol.Length) break;
+				int len = Convert.ToInt32(dol.Substring(i, 2), 16); i += 2;
+				string value = overrides != null && overrides.TryGetValue(tag.ToUpperInvariant(), out var ov) ? ov
+					: opt.Terminal.TryGetValue(tag.ToUpperInvariant(), out var tv) ? tv
+					: tag.ToUpperInvariant() switch
+				{
+					"9F66" => opt.Ttq,
+					"8A" => "3030",
+					"9F45" => "0000",
+					"9F4C" => "0000000000000000",
+					"9F53" => "52",
+					"91" => "",
+					"9F02" => opt.Amount,
+					"9F03" => "000000000000",
+					"9F1A" => opt.Country,
+					"5F2A" => opt.Currency,
+					"95" => "0000000000",
+					"9A" => opt.Date,
+					"9F21" => opt.Time,
+					"9C" => "00",
+					"9F37" => un,
+					"9F35" => "22",
+					"9F33" => "E0F8C8",
+					"9F40" => "F000F0A001",
+					"9F34" => "000000",
+					"9F1D" => "6C00000000000000",
+					"9F6E" => "D8004000",
+					"9F7A" => "01",
+					"9F1E" => "3030303030303031",
+					"9F09" => "0002",
+					"9F15" => "5999",
+					"9F16" => "303030303030303030303030303030",
+					"9F4E" => "544C562050415253455220544553542020202020",
+					_ => ""
+				};
+				value = Fit(value, len);
+				r?.Trace.Add($"  {(overrides == null ? "PDOL" : "DOL ")} {tag} ({len}) = {value}");
+				sb.Append(value);
+			}
+			return sb.ToString();
+		}
+
+		private static string Fit(string hex, int bytes)
+		{
+			int want = bytes * 2;
+			if (hex.Length == want) return hex;
+			if (hex.Length > want) return hex.Substring(0, want);
+			return hex + new string('0', want - hex.Length);
+		}
+
+		// ── The image in XEMV form ───────────────────────────────────────
+		// DGI 9102 = FCI (inside 6F), 9104 = AIP + AFL (+ rest of the GPO
+		// template), SFI||record = the record as read (70 …).
+		public static string BuildPerso(CardReadResult r)
+		{
+			var parts = new List<string>();
+			if (r.Fci.Length > 0) parts.Add(Dgi("9102", r.Fci));
+			if (r.GpoResponse.Length > 0) parts.Add(Dgi("9104", r.GpoResponse));
+			foreach (var (sfi, rec, hex) in r.Records) parts.Add(Dgi($"{sfi:X2}{rec:X2}", hex));
+			return "XEMV" + string.Join("~", parts);
+		}
+
+		private static string Dgi(string code, string tlvs)
+		{
+			int n = tlvs.Length / 2;
+			string len = n < 0x80 ? n.ToString("X2") : n <= 0xFF ? "81" + n.ToString("X2") : "82" + n.ToString("X4");
+			return code + len + tlvs;
+		}
+
+		// ── APDU plumbing ────────────────────────────────────────────────
+		private static (string Resp, string Sw) Select(ICardTransport card, CardReadResult r, byte[] name, string what)
+			=> Send(card, r, what, "00A40400" + name.Length.ToString("X2") + HexUtil.Hex(name) + "00");
+
+		public static (string Resp, string Sw) Send(ICardTransport card, CardReadResult r, string what, string apduHex)
+		{
+			r.Trace.Add($"> {what}");
+			r.Trace.Add($"  {apduHex}");
+			byte[] resp = card.Transmit(HexUtil.Bytes(apduHex));
+			// T=0 conventions: 61xx → GET RESPONSE, 6Cxx → resend with Le = xx
+			for (int guard = 0; guard < 4 && resp.Length >= 2; guard++)
+			{
+				if (resp[^2] == 0x61)
+				{
+					var more = card.Transmit(HexUtil.Bytes("00C00000" + resp[^1].ToString("X2")));
+					resp = resp.Take(resp.Length - 2).Concat(more).ToArray();
+				}
+				else if (resp[^2] == 0x6C)
+				{
+					resp = card.Transmit(HexUtil.Bytes(apduHex.Substring(0, apduHex.Length - 2) + resp[^1].ToString("X2")));
+				}
+				else break;
+			}
+			if (resp.Length < 2) throw new CardReadException($"{what}: the card returned {resp.Length} bytes, no status word.", r);
+			string sw = HexUtil.Hex(resp, resp.Length - 2, 2);
+			string body = HexUtil.Hex(resp, 0, resp.Length - 2);
+			r.Trace.Add($"< {(body.Length > 0 ? body + " " : "")}{sw}{(sw == "9000" ? "" : "  (" + SwText(sw) + ")")}");
+			return (body, sw);
+		}
+
+		public static string SwText(string sw) => sw switch
+		{
+			"9000" => "OK",
+			"6A82" => "file or application not found",
+			"6A83" => "record not found",
+			"6985" => "conditions of use not satisfied",
+			"6983" => "application blocked",
+			"6984" => "referenced data invalidated",
+			"6A81" => "function not supported",
+			"6A86" => "incorrect P1 P2",
+			"6D00" => "instruction not supported",
+			"6E00" => "class not supported",
+			"6700" => "wrong length",
+			_ => sw.StartsWith("63C") ? $"counter {sw[3]}" : "error"
+		};
+
+		private static string Ascii(string hex)
+		{
+			try { return Encoding.ASCII.GetString(HexUtil.Bytes(hex)).Trim(); } catch { return hex; }
+		}
+	}
+
+	public sealed class CardReadException : Exception
+	{
+		public CardReadResult Partial { get; }
+		public CardReadException(string message, CardReadResult partial) : base(message) { Partial = partial; }
+	}
+
+	// Minimal BER-TLV walker for the reader (the full parser is for DGI data).
+	public static class Ber
+	{
+		public static string Make(string tag, string value) => tag + HexUtil.BerLength(value.Length / 2) + value;
+
+		// Content of a 6F FCI template, or the data unchanged when it is not one.
+		public static string Inner6F(string hex) => hex.StartsWith("6F", StringComparison.OrdinalIgnoreCase) ? Find(hex, "6F") ?? hex : hex;
+
+		public static string? Find(string hex, string tag) => All(hex, tag).FirstOrDefault();
+
+		public static IEnumerable<string> All(string hex, string tag)
+		{
+			foreach (var (t, v) in Walk(hex))
+				if (t.Equals(tag, StringComparison.OrdinalIgnoreCase)) yield return v;
+		}
+
+		public static IEnumerable<(string Tag, string Value)> Walk(string hex)
+		{
+			int i = 0;
+			while (i + 2 <= hex.Length)
+			{
+				if (hex.Substring(i, 2) is "00" or "FF") { i += 2; continue; }   // padding
+				string tag = hex.Substring(i, 2); i += 2;
+				if ((Convert.ToInt32(tag, 16) & 0x1F) == 0x1F)
+					while (i + 2 <= hex.Length) { tag += hex.Substring(i, 2); i += 2; if ((Convert.ToInt32(tag.Substring(tag.Length - 2), 16) & 0x80) == 0) break; }
+				if (i + 2 > hex.Length) yield break;
+				int len = Convert.ToInt32(hex.Substring(i, 2), 16); i += 2;
+				if (len >= 0x80)
+				{
+					int n = len & 0x7F;
+					if (i + n * 2 > hex.Length) yield break;
+					len = Convert.ToInt32(hex.Substring(i, n * 2), 16); i += n * 2;
+				}
+				if (i + len * 2 > hex.Length) yield break;
+				yield return (tag.ToUpperInvariant(), hex.Substring(i, len * 2));
+				i += len * 2;
+			}
+		}
+	}
+}

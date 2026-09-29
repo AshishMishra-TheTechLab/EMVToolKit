@@ -4,6 +4,12 @@ using System.Windows.Forms;
 
 namespace TLV_Parser
 {
+	// Layout only. Every visual piece comes from UiKit, so this tab cannot
+	// drift from the others; there are no private copies of the helpers here.
+	//
+	// The left card has two modes that share the output pane:
+	//   Create request  — generate an issuer key pair and its self-signed request
+	//   Sign request    — sign a request with a CA key pair (the original tab)
 	partial class IpkSigningForm
 	{
 		private System.ComponentModel.IContainer components = null;
@@ -13,20 +19,7 @@ namespace TLV_Parser
 			base.Dispose(disposing);
 		}
 
-		// ── Design tokens (kept in sync with the other forms) ───────────
-		private static readonly Color Canvas        = Color.FromArgb(244, 246, 250);
-		private static readonly Color CardBg        = Color.White;
-		private static readonly Color BorderSubtle  = Color.FromArgb(226, 231, 238);
-		private static readonly Color Primary       = Color.FromArgb(14, 76, 146);
-		private static readonly Color PrimaryHover  = Color.FromArgb(18, 92, 172);
-		private static readonly Color PrimaryPress  = Color.FromArgb(10, 58, 112);
-		private static readonly Color Danger        = Color.FromArgb(183, 69, 69);
-		private static readonly Color TextPrimary   = Color.FromArgb(33, 41, 62);
-		private static readonly Color TextSecondary = Color.FromArgb(107, 117, 132);
-		private static readonly Color LabelCaption  = Color.FromArgb(140, 149, 165);
-		private static readonly Color InputBg       = Color.FromArgb(250, 251, 253);
-
-		// ── Controls ────────────────────────────────────────────────────
+		// ── Controls: sign mode ─────────────────────────────────────────
 		private ComboBox cboScheme;
 		private TextBox  txtRequestPath;
 		private TextBox  txtCaKeyPath;
@@ -35,13 +28,38 @@ namespace TLV_Parser
 		private Button   btnBrowseCaKey;
 		private Button   btnSign;
 		private Button   btnClear;
-		private RichTextBox txtOutput;
 		private Label lblScheme, lblRequestFile, lblCaKeyPair, lblCaIndex;
 		private LinkLabel lblSavedPath;
 
+		// ── Controls: create mode ───────────────────────────────────────
+		private ComboBox cboCreateScheme;
+		private ComboBox cboExponent;
+		private TextBox  txtCreateRid;
+		private TextBox  txtBin;
+		private TextBox  txtCreateExpiry;
+		private TextBox  txtIpkLength;
+		private TextBox  txtCreateCaIndex;
+		private TextBox  txtTracking;
+		private TextBox  txtServiceId;
+		private Button   btnCreate;
+		private Button   btnExport;
+		private Button   btnCreateClear;
+		private Label lblCreateScheme, lblCreateRid, lblBin, lblCreateExpiry, lblIpkLength,
+					  lblExponent, lblCreateCaIndex, lblTracking, lblServiceId;
+		private LinkLabel lblCreateSavedPath;
+
+		// ── Shared ──────────────────────────────────────────────────────
+		private RichTextBox txtOutput;
+		private TableLayoutPanel createStack, signStack;
+		private Action<int> selectMode;
+		private ToolTip pathTips;
+
 		private void InitializeComponent()
 		{
-			this.BackColor = Canvas;
+			components = new System.ComponentModel.Container();
+			pathTips = new ToolTip(components);
+
+			this.BackColor = UiKit.Canvas;
 			this.Font = new Font("Segoe UI", 9.75f);
 			this.AutoScaleMode = AutoScaleMode.Dpi;
 			this.Dock = DockStyle.Fill;
@@ -51,16 +69,16 @@ namespace TLV_Parser
 			{
 				Dock = DockStyle.Fill,
 				Orientation = Orientation.Vertical,
-				BackColor = Canvas,
+				BackColor = UiKit.Canvas,
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			split.Panel1.BackColor = Canvas;
-			split.Panel2.BackColor = Canvas;
+			split.Panel1.BackColor = UiKit.Canvas;
+			split.Panel2.BackColor = UiKit.Canvas;
 			split.Panel1.Padding = new Padding(0, 0, 4, 0);
 			split.Panel2.Padding = new Padding(4, 0, 0, 0);
 			split.Panel1.Controls.Add(BuildFormCard());
-			split.Panel2.Controls.Add(BuildOutputCard());
+			split.Panel2.Controls.Add(UiKit.OutputCard("OUTPUT", out txtOutput));
 
 			this.Controls.Add(split);
 
@@ -79,343 +97,139 @@ namespace TLV_Parser
 		// ── LEFT: form card ─────────────────────────────────────────────
 		private Control BuildFormCard()
 		{
-			var card = MakeCard();
+			var card = UiKit.Card();
+			var stack = UiKit.FormStack(card);
 
-			var layout = new TableLayoutPanel
+			UiKit.AddRow(stack, new Label
 			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 2,
-				RowCount = 8,
-				BackColor = Color.Transparent,
-				Padding = new Padding(22, 18, 22, 18)
-			};
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // Scheme
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // Request file row
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // CA Key Pair file row
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // CA Index
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));   // spacer
-			layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // buttons
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // saved-path label
-			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // filler
-
-			var title = new Label
-			{
-				Text = "IPK SIGNING",
-				Dock = DockStyle.Top,
-				Height = 22,
-				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-				ForeColor = LabelCaption,
-				TextAlign = ContentAlignment.MiddleLeft
-			};
-
-			// Scheme dropdown — items populated at runtime from schemes.json.
-			cboScheme = new ComboBox
-			{
-				DropDownStyle = ComboBoxStyle.DropDownList,
-				Font = new Font("Segoe UI", 10f),
-				FlatStyle = FlatStyle.Standard,
-				Dock = DockStyle.Fill,
-				Margin = new Padding(0, 3, 0, 3)
-			};
-
-			// Read-only file path field paired with a Browse button.
-			txtRequestPath = new TextBox
-			{
-				Font = new Font("Consolas", 10.25f),
-				BackColor = InputBg,
-				ForeColor = TextPrimary,
-				BorderStyle = BorderStyle.None,
-				PlaceholderText = "Choose an IPK request file (.inp, .sip, .bin)",
-				ReadOnly = true,
-				Dock = DockStyle.Fill,
-				Margin = new Padding(0, 2, 0, 2)
-			};
-			btnBrowse = GhostButton("Browse…", 110);
-			btnBrowse.Margin = new Padding(8, 0, 0, 0);
-
-			var requestRow = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 2,
-				RowCount = 1,
-				BackColor = Color.Transparent,
-				Margin = new Padding(0, 6, 0, 6)
-			};
-			requestRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			requestRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-			requestRow.Controls.Add(WrapInput(txtRequestPath), 0, 0);
-			requestRow.Controls.Add(btnBrowse, 1, 0);
-
-			// CA key pair file (read-only path + Browse button) — needed to sign.
-			txtCaKeyPath = new TextBox
-			{
-				Font = new Font("Consolas", 10.25f),
-				BackColor = InputBg,
-				ForeColor = TextPrimary,
-				BorderStyle = BorderStyle.None,
-				PlaceholderText = "Choose a CA key-pair .txt file (e.g. ca_keypair_AB.txt)",
-				ReadOnly = true,
-				Dock = DockStyle.Fill,
-				Margin = new Padding(0, 2, 0, 2)
-			};
-			btnBrowseCaKey = GhostButton("Browse…", 110);
-			btnBrowseCaKey.Margin = new Padding(8, 0, 0, 0);
-
-			var caKeyRow = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 2,
-				RowCount = 1,
-				BackColor = Color.Transparent,
-				Margin = new Padding(0, 6, 0, 6)
-			};
-			caKeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			caKeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-			caKeyRow.Controls.Add(WrapInput(txtCaKeyPath), 0, 0);
-			caKeyRow.Controls.Add(btnBrowseCaKey, 1, 0);
-
-			txtCaIndex = MakeField("2 hex chars, e.g. AA", maxLength: 2);
-
-			lblScheme      = MakeLabel("Scheme");
-			lblRequestFile = MakeLabel("IPK Request");
-			lblCaKeyPair   = MakeLabel("CA Key Pair");
-			lblCaIndex     = MakeLabel("CA Index");
-
-			int r = 0;
-			layout.Controls.Add(lblScheme,      0, r); layout.Controls.Add(WrapInput(cboScheme),    1, r++);
-			layout.Controls.Add(lblRequestFile, 0, r); layout.Controls.Add(requestRow,              1, r++);
-			layout.Controls.Add(lblCaKeyPair,   0, r); layout.Controls.Add(caKeyRow,                1, r++);
-			layout.Controls.Add(lblCaIndex,     0, r); layout.Controls.Add(WrapInput(txtCaIndex),   1, r++);
-
-			// Spacer row
-			var spacer = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-			layout.Controls.Add(spacer, 0, r); layout.SetColumnSpan(spacer, 2); r++;
-
-			// Buttons row
-			var buttonRow = new FlowLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				FlowDirection = FlowDirection.LeftToRight,
-				WrapContents = true,
+				Text = "ISSUER PUBLIC KEY",
 				AutoSize = true,
-				AutoSizeMode = AutoSizeMode.GrowAndShrink,
-				BackColor = Color.Transparent,
-				Padding = new Padding(0, 4, 0, 4)
-			};
-			btnSign  = PrimaryButton("Sign IPK", 140);
-			btnClear = GhostButton("Clear", 90);
-			buttonRow.Controls.Add(btnSign);
-			buttonRow.Controls.Add(btnClear);
-			layout.Controls.Add(buttonRow, 0, r); layout.SetColumnSpan(buttonRow, 2); r++;
-
-			// Saved-path label (clickable — opens the folder in Explorer)
-			lblSavedPath = new LinkLabel
-			{
-				Text = "",
-				Dock = DockStyle.Fill,
-				Font = new Font("Segoe UI", 9f),
-				LinkColor = Primary,
-				ActiveLinkColor = PrimaryPress,
-				VisitedLinkColor = Primary,
-				LinkBehavior = LinkBehavior.HoverUnderline,
-				TextAlign = ContentAlignment.MiddleLeft,
-				AutoEllipsis = true,
-				BackColor = Color.Transparent,
-				Padding = new Padding(2, 0, 2, 0)
-			};
-			layout.Controls.Add(lblSavedPath, 0, r); layout.SetColumnSpan(lblSavedPath, 2); r++;
-
-			// Title label stacked above the form
-			var wrap = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 1,
-				RowCount = 2,
-				BackColor = Color.Transparent,
-				Padding = new Padding(0)
-			};
-			wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-			wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-			var titleWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(22, 14, 22, 0) };
-			titleWrap.Controls.Add(title);
-			wrap.Controls.Add(titleWrap, 0, 0);
-			wrap.Controls.Add(layout, 0, 1);
-
-			card.Controls.Add(wrap);
-			return card;
-		}
-
-		// ── RIGHT: output card ──────────────────────────────────────────
-		private Control BuildOutputCard()
-		{
-			var card = MakeCard();
-
-			var layout = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 1,
-				RowCount = 2,
-				BackColor = Color.Transparent,
-				Padding = new Padding(22, 14, 22, 14)
-			};
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-			var caption = new Label
-			{
-				Text = "SIGNING OUTPUT",
-				Dock = DockStyle.Fill,
 				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-				ForeColor = LabelCaption,
-				TextAlign = ContentAlignment.MiddleLeft,
-				BackColor = Color.Transparent
-			};
+				ForeColor = UiKit.LabelCaption,
+				Margin = new Padding(0, 0, 0, 10)
+			});
 
-			txtOutput = new RichTextBox
-			{
-				Dock = DockStyle.Fill,
-				ReadOnly = true,
-				Font = new Font("Consolas", 10.25f),
-				BackColor = InputBg,
-				ForeColor = TextPrimary,
-				BorderStyle = BorderStyle.None,
-				DetectUrls = false,
-				WordWrap = false,
-				ScrollBars = RichTextBoxScrollBars.Both
-			};
-			var wrap = Bordered(txtOutput, 12);
+			createStack = BuildCreateStack();
+			signStack = BuildSignStack();
 
-			layout.Controls.Add(caption, 0, 0);
-			layout.Controls.Add(wrap, 0, 1);
-			card.Controls.Add(layout);
+			// Create comes first because it is the first step of the process.
+			UiKit.AddRow(stack, UiKit.Segmented(
+				new[] { "Create request", "Sign request" },
+				index =>
+				{
+					createStack.Visible = index == 0;
+					signStack.Visible = index == 1;
+				},
+				out selectMode));
+
+			UiKit.AddRow(stack, createStack);
+			UiKit.AddRow(stack, signStack);
+			signStack.Visible = false;
+
 			return card;
 		}
 
-		// ── UI helpers ──────────────────────────────────────────────────
-		private Label MakeLabel(string text) => new Label
+		// ── CREATE MODE ─────────────────────────────────────────────────
+		// Placeholders carry the format rules so the nine inputs fit without
+		// scrolling; fields that do not apply to the chosen scheme are dimmed.
+		private TableLayoutPanel BuildCreateStack()
 		{
-			Text = text,
-			Dock = DockStyle.Fill,
-			Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-			ForeColor = TextPrimary,
-			TextAlign = ContentAlignment.MiddleLeft,
-			BackColor = Color.Transparent,
-			Padding = new Padding(0, 0, 10, 0)
-		};
+			var s = UiKit.SubStack();
 
-		private TextBox MakeField(string placeholder, int maxLength)
-		{
-			return new TextBox
-			{
-				Font = new Font("Consolas", 10.25f),
-				BackColor = InputBg,
-				ForeColor = TextPrimary,
-				BorderStyle = BorderStyle.None,
-				PlaceholderText = placeholder,
-				MaxLength = maxLength,
-				Dock = DockStyle.Fill,
-				Margin = new Padding(0, 2, 0, 2)
-			};
+			cboCreateScheme = UiKit.Dropdown();   // items added in IpkSigningForm.Create.cs
+			cboExponent     = UiKit.Dropdown();
+
+			txtCreateRid     = UiKit.Field("Set by scheme",   maxLength: 10);
+			txtBin           = UiKit.Field("6 to 8 digits",   maxLength: 8);
+			txtCreateExpiry  = UiKit.Field("MMYY",            maxLength: 4);
+			txtIpkLength     = UiKit.Field("Bits, e.g. 1408", maxLength: 4);
+			txtCreateCaIndex = UiKit.Field("e.g. AA",         maxLength: 2);
+			txtTracking      = UiKit.Field("6 digits",        maxLength: 6);
+			txtServiceId     = UiKit.Field("8 hex",           maxLength: 8);
+
+			lblCreateScheme  = UiKit.FieldLabel("Scheme");
+			lblCreateRid     = UiKit.FieldLabel("RID");
+			lblBin           = UiKit.FieldLabel("BIN");
+			lblCreateExpiry  = UiKit.FieldLabel("Expiry");
+			lblIpkLength     = UiKit.FieldLabel("IPK length");
+			lblExponent      = UiKit.FieldLabel("Exponent");
+			lblCreateCaIndex = UiKit.FieldLabel("CA index");
+			lblTracking      = UiKit.FieldLabel("Tracking no.");
+			lblServiceId     = UiKit.FieldLabel("Service ID");
+
+			UiKit.AddRow(s, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblCreateScheme, UiKit.ComboShell(cboCreateScheme), null),
+				UiKit.FieldBlock(lblCreateRid, UiKit.InputShell(txtCreateRid), null)));
+			UiKit.AddRow(s, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblBin, UiKit.InputShell(txtBin), null),
+				UiKit.FieldBlock(lblCreateExpiry, UiKit.InputShell(txtCreateExpiry), null)));
+			UiKit.AddRow(s, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblIpkLength, UiKit.InputShell(txtIpkLength), null),
+				UiKit.FieldBlock(lblExponent, UiKit.ComboShell(cboExponent), null)));
+			// Three short values share the last row so the buttons stay in view.
+			// Tracking no. and Service ID apply to Visa, UnionPay and Maal only and
+			// are dimmed for every other scheme.
+			UiKit.AddRow(s, UiKit.ThreeColumns(
+				UiKit.FieldBlock(lblCreateCaIndex, UiKit.InputShell(txtCreateCaIndex), null),
+				UiKit.FieldBlock(lblTracking, UiKit.InputShell(txtTracking), null),
+				UiKit.FieldBlock(lblServiceId, UiKit.InputShell(txtServiceId), null)));
+			pathTips.SetToolTip(txtTracking, "Visa, UnionPay and Maal only.");
+			pathTips.SetToolTip(txtServiceId, "Visa, UnionPay and Maal only. Defaults to 10100000.");
+
+			UiKit.AddRow(s, UiKit.Divider());
+
+			btnCreate      = UiKit.PrimaryButton("Create", 120);
+			btnExport      = UiKit.GhostButton("Export…", 110);
+			btnCreateClear = UiKit.GhostButton("Clear", 90, UiKit.Danger);
+			UiKit.AddRow(s, UiKit.ButtonGrid((btnCreate, 40f), (btnExport, 35f), (btnCreateClear, 25f)));
+
+			lblCreateSavedPath = UiKit.SavedPathLink();
+			UiKit.AddRow(s, lblCreateSavedPath);
+			return s;
 		}
 
-		private Panel WrapInput(Control inner)
+		// ── SIGN MODE (unchanged behaviour) ─────────────────────────────
+		private TableLayoutPanel BuildSignStack()
 		{
-			var wrap = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = InputBg,
-				Padding = new Padding(10, 9, 10, 9),
-				Margin = new Padding(0, 6, 0, 6)
-			};
-			wrap.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
-			};
-			inner.Dock = DockStyle.Fill;
-			wrap.Controls.Add(inner);
-			return wrap;
-		}
+			var s = UiKit.SubStack();
 
-		private Panel Bordered(Control inner, int padding)
-		{
-			var wrap = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = inner.BackColor,
-				Padding = new Padding(padding),
-				Margin = new Padding(0)
-			};
-			wrap.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
-			};
-			inner.Dock = DockStyle.Fill;
-			wrap.Controls.Add(inner);
-			return wrap;
-		}
+			// Items populated at runtime from schemes.json (see IpkSigningForm ctor).
+			cboScheme = UiKit.Dropdown();
 
-		private Panel MakeCard()
-		{
-			var card = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = CardBg,
-				Margin = new Padding(0)
-			};
-			card.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-			};
-			return card;
-		}
+			txtRequestPath = UiKit.PathField("Select request file…", pathTips);
+			btnBrowse      = UiKit.BrowseButton();
+			txtCaKeyPath   = UiKit.PathField("Select CA key-pair file…", pathTips);
+			btnBrowseCaKey = UiKit.BrowseButton();
 
-		private Button PrimaryButton(string text, int width)
-		{
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 38,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Primary,
-				ForeColor = Color.White,
-				Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 10, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 0;
-			btn.FlatAppearance.MouseOverBackColor = PrimaryHover;
-			btn.FlatAppearance.MouseDownBackColor = PrimaryPress;
-			return btn;
-		}
+			txtCaIndex = UiKit.Field("e.g. AA", maxLength: 2);
+			txtCaIndex.CharacterCasing = CharacterCasing.Upper;
+			txtCaIndex.TextAlign = HorizontalAlignment.Center;
+			var caIndexShell = UiKit.InputShell(txtCaIndex);
 
-		private Button GhostButton(string text, int width)
-		{
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 38,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Color.White,
-				ForeColor = Primary,
-				Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 10, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 1;
-			btn.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 228);
-			btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(245, 248, 252);
-			return btn;
+			lblScheme      = UiKit.FieldLabel("Scheme");
+			lblRequestFile = UiKit.FieldLabel("IPK request file");
+			lblCaKeyPair   = UiKit.FieldLabel("CA key pair");
+			lblCaIndex     = UiKit.FieldLabel("CA index");
+
+			UiKit.AddRow(s, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblScheme, UiKit.ComboShell(cboScheme), "Only Visa is supported for now."),
+				UiKit.FieldBlock(lblCaIndex, caIndexShell, "Same as the key-pair file."),
+				leftPercent: 60f));
+			UiKit.AddRow(s, UiKit.FieldBlock(lblRequestFile, UiKit.PickerRow(txtRequestPath, btnBrowse),
+				"Issuer request file: .inp, .sip or .bin"));
+			UiKit.AddRow(s, UiKit.FieldBlock(lblCaKeyPair, UiKit.PickerRow(txtCaKeyPath, btnBrowseCaKey),
+				"The ca_keypair_XX.txt file produced on the CA Creation tab."));
+
+			UiKit.AddRow(s, UiKit.Divider());
+
+			btnSign  = UiKit.PrimaryButton("Sign IPK", 140);
+			btnClear = UiKit.GhostButton("Clear", 96, UiKit.Danger);
+			UiKit.AddRow(s, UiKit.ButtonRow(btnSign, btnClear));
+
+			// Saved-path link (clickable — opens the folder in Explorer)
+			lblSavedPath = UiKit.SavedPathLink();
+			UiKit.AddRow(s, lblSavedPath);
+			return s;
 		}
 	}
 }

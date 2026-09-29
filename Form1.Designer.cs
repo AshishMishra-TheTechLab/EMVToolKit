@@ -13,6 +13,7 @@ namespace TLV_Parser
 		private Button btnSave;
 		private Button btnClear;
 		private ToolStripStatusLabel lblStatus;
+		private ToolStripStatusLabel lblScheme;
 		private TextBox txtSearch;
 		private Button btnSearchNext;
 		private Button btnSearchPrev;
@@ -29,10 +30,14 @@ namespace TLV_Parser
 		private TabPage tabCa;
 		private TabPage tabValidator;
 		private TabPage tabIpk;
+		private TabPage tabCert;
 		private CompareForm compareCtrl;
 		private CaCreatorForm caCtrl;
 		private DataValidatorForm validatorCtrl;
 		private IpkSigningForm ipkCtrl;
+		private CertificationForm certCtrl;
+		private TabPage tabReader;
+		private CardReaderForm readerCtrl;
 
 		// ── DESIGN TOKENS ───────────────────────────────────────────────
 		private static readonly Color Canvas        = Color.FromArgb(244, 246, 250);
@@ -101,7 +106,7 @@ namespace TLV_Parser
 			tabCompare.Controls.Add(compareCtrl);
 
 			caCtrl = new CaCreatorForm { Dock = DockStyle.Fill };
-			tabCa = new TabPage("  CA Creation  ")
+			tabCa = new TabPage("  CA  ")
 			{
 				BackColor = Canvas,
 				Padding = new Padding(8, 8, 8, 8),
@@ -119,13 +124,37 @@ namespace TLV_Parser
 			tabValidator.Controls.Add(validatorCtrl);
 
 			ipkCtrl = new IpkSigningForm { Dock = DockStyle.Fill };
-			tabIpk = new TabPage("  IPK Signing  ")
+			tabIpk = new TabPage("  IPK  ")
 			{
 				BackColor = Canvas,
 				Padding = new Padding(8, 8, 8, 8),
 				UseVisualStyleBackColor = true
 			};
 			tabIpk.Controls.Add(ipkCtrl);
+
+			certCtrl = new CertificationForm { Dock = DockStyle.Fill };
+			tabCert = new TabPage("  Certification  ")
+			{
+				BackColor = Canvas,
+				Padding = new Padding(8, 8, 8, 8),
+				UseVisualStyleBackColor = true
+			};
+			tabCert.Controls.Add(certCtrl);
+
+			readerCtrl = new CardReaderForm { Dock = DockStyle.Fill };
+			readerCtrl.SendToParser += data =>
+			{
+				txtInput.Text = data;
+				tabs.SelectedTab = tabParser;
+				BtnParse_Click(this, EventArgs.Empty);
+			};
+			tabReader = new TabPage("  Card Reader  ")
+			{
+				BackColor = Canvas,
+				Padding = new Padding(8, 8, 8, 8),
+				UseVisualStyleBackColor = true
+			};
+			tabReader.Controls.Add(readerCtrl);
 
 			tabs = new TabControl
 			{
@@ -139,8 +168,10 @@ namespace TLV_Parser
 			tabs.TabPages.Add(tabParser);
 			tabs.TabPages.Add(tabCompare);
 			tabs.TabPages.Add(tabCa);
+			tabs.TabPages.Add(tabIpk);         // next to CA: the two halves of one key process
+			tabs.TabPages.Add(tabCert);        // checks the data those keys sign
 			tabs.TabPages.Add(tabValidator);
-			tabs.TabPages.Add(tabIpk);
+			tabs.TabPages.Add(tabReader);      // reads a real card into the same formats the other tabs use
 
 			var root = new Panel
 			{
@@ -205,7 +236,9 @@ namespace TLV_Parser
 			file.DropDownItems.Add(mk("E&xit", (s, e) => Close(), Keys.Alt | Keys.F4));
 
 			var edit = new ToolStripMenuItem("&Edit");
-			edit.DropDownItems.Add(mk("&Copy Output", (s, e) => BtnCopy_Click(s, e), Keys.Control | Keys.C));
+			// Not Ctrl+C: a menu shortcut applies to the whole window and would steal
+			// plain copying from every text box on every other tab.
+			edit.DropDownItems.Add(mk("&Copy Parser Output", (s, e) => BtnCopy_Click(s, e), Keys.Control | Keys.Shift | Keys.C));
 			edit.DropDownItems.Add(mk("Clea&r All", (s, e) => BtnClear_Click(s, e)));
 			edit.DropDownItems.Add(new ToolStripSeparator());
 			edit.DropDownItems.Add(mk("&Find", (s, e) => { txtSearch?.Focus(); txtSearch?.SelectAll(); }, Keys.Control | Keys.F));
@@ -214,9 +247,11 @@ namespace TLV_Parser
 			tools.DropDownItems.Add(mk("&Parse", (s, e) => BtnParse_Click(s, e), Keys.F5));
 			tools.DropDownItems.Add(mk("Go to &Parser Tab", (s, e) => tabs.SelectedTab = tabParser, Keys.Control | Keys.D1));
 			tools.DropDownItems.Add(mk("Go to &Compare Tab", (s, e) => tabs.SelectedTab = tabCompare, Keys.Control | Keys.D2));
-			tools.DropDownItems.Add(mk("Go to C&A Creation Tab", (s, e) => tabs.SelectedTab = tabCa, Keys.Control | Keys.D3));
-			tools.DropDownItems.Add(mk("Go to &Data Validation Tab", (s, e) => tabs.SelectedTab = tabValidator, Keys.Control | Keys.D4));
-			tools.DropDownItems.Add(mk("Go to &IPK Signing Tab", (s, e) => tabs.SelectedTab = tabIpk, Keys.Control | Keys.D5));
+			tools.DropDownItems.Add(mk("Go to C&A Tab", (s, e) => tabs.SelectedTab = tabCa, Keys.Control | Keys.D3));
+			tools.DropDownItems.Add(mk("Go to &IPK Tab", (s, e) => tabs.SelectedTab = tabIpk, Keys.Control | Keys.D4));
+			tools.DropDownItems.Add(mk("Go to C&ertification Tab", (s, e) => tabs.SelectedTab = tabCert, Keys.Control | Keys.D5));
+			tools.DropDownItems.Add(mk("Go to &Data Validation Tab", (s, e) => tabs.SelectedTab = tabValidator, Keys.Control | Keys.D6));
+			tools.DropDownItems.Add(mk("Go to Card &Reader Tab", (s, e) => tabs.SelectedTab = tabReader, Keys.Control | Keys.D7));
 
 			var help = new ToolStripMenuItem("&Help");
 			help.DropDownItems.Add(mk("&About", (s, e) => ShowAboutDialog()));
@@ -252,7 +287,17 @@ namespace TLV_Parser
 				TextAlign = ContentAlignment.MiddleRight
 			};
 
+			lblScheme = new ToolStripStatusLabel
+			{
+				Text = "Scheme: —",
+				ForeColor = TextSecondary,
+				Font = new Font("Segoe UI", 9f),
+				TextAlign = ContentAlignment.MiddleRight,
+				Margin = new Padding(0, 0, 16, 0)
+			};
+
 			strip.Items.Add(lblStatus);
+			strip.Items.Add(lblScheme);
 			strip.Items.Add(lblVersion);
 			return strip;
 		}
@@ -291,34 +336,23 @@ namespace TLV_Parser
 			};
 			var inputWrap = Bordered(txtInput, 12);
 
-			var buttonRow = new FlowLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				FlowDirection = FlowDirection.LeftToRight,
-				WrapContents = true,
-				AutoSize = true,
-				AutoSizeMode = AutoSizeMode.GrowAndShrink,
-				BackColor = Color.Transparent,
-				Padding = new Padding(0, 10, 0, 0)
-			};
+			btnParse = UiKit.PrimaryButton("Parse", 120);
+			var btnBrowse = UiKit.GhostButton("Browse", 110);
+			btnClear = UiKit.GhostButton("Clear", 90, Danger);
+			btnSave = UiKit.GhostButton("Save", 90);
+			var btnCopy = UiKit.GhostButton("Copy", 90);
 
-			btnParse = PrimaryButton("Parse", 120);
-			var btnBrowse = GhostButton("Browse", 110);
-			btnClear = GhostButton("Clear", 90, Danger);
-			btnSave = GhostButton("Save", 90);
-			var btnCopy = GhostButton("Copy", 90);
+			// One row at fixed proportions: the five actions never wrap onto a
+			// second line, however narrow the input pane is dragged.
+			var buttonRow = UiKit.ButtonGrid(
+				(btnParse, 28f), (btnBrowse, 20f), (btnCopy, 17f), (btnSave, 17f), (btnClear, 18f));
+			buttonRow.Margin = new Padding(0, 10, 0, 0);
 
 			btnParse.Click += BtnParse_Click;
 			btnBrowse.Click += BtnBrowse_Click;
 			btnClear.Click += BtnClear_Click;
 			btnSave.Click += BtnSave_Click;
 			btnCopy.Click += BtnCopy_Click;
-
-			buttonRow.Controls.Add(btnParse);
-			buttonRow.Controls.Add(btnBrowse);
-			buttonRow.Controls.Add(btnCopy);
-			buttonRow.Controls.Add(btnSave);
-			buttonRow.Controls.Add(btnClear);
 
 			layout.Controls.Add(lblSection, 0, 0);
 			layout.Controls.Add(inputWrap, 0, 1);
@@ -352,7 +386,7 @@ namespace TLV_Parser
 				Dock = DockStyle.Fill,
 				ColumnCount = 5,
 				RowCount = 1,
-				Height = 42,
+				Height = UiKit.ControlHeight,
 				AutoSize = false,
 				BackColor = Color.Transparent,
 				Margin = new Padding(0, 0, 0, 10)
@@ -360,8 +394,9 @@ namespace TLV_Parser
 			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
 			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
-			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
+			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+			searchRow.RowStyles.Add(new RowStyle(SizeType.Absolute, UiKit.ControlHeight));
 
 			txtSearch = new TextBox
 			{
@@ -372,23 +407,28 @@ namespace TLV_Parser
 				PlaceholderText = "Search output (Ctrl+F)...",
 				Dock = DockStyle.Fill
 			};
-			var searchWrap = Bordered(txtSearch, 8);
-			searchWrap.Margin = new Padding(0, 0, 8, 0);
+			// Same bordered shell, height and focus accent as the form inputs.
+			var searchWrap = UiKit.InputShell(txtSearch);
+			searchWrap.Margin = new Padding(0);
 			searchWrap.Dock = DockStyle.Fill;
 
 			txtSearch.TextChanged += TxtSearch_TextChanged;
 			txtSearch.KeyDown += TxtSearch_KeyDown;
 
-			btnSearchPrev = GhostButton("Prev", 68);
-			btnSearchPrev.Margin = new Padding(0, 0, 4, 0);
+			btnSearchPrev = UiKit.GhostButton("Prev", 68);
+			btnSearchPrev.Dock = DockStyle.Fill;
+			btnSearchPrev.Margin = new Padding(8, 0, 0, 0);
 			btnSearchPrev.Click += BtnSearchPrev_Click;
 
-			btnSearchNext = PrimaryButton("Next", 68);
-			btnSearchNext.Margin = new Padding(0, 0, 6, 0);
+			// Ghost, not filled: Parse is the only primary action on this tab.
+			btnSearchNext = UiKit.GhostButton("Next", 68);
+			btnSearchNext.Dock = DockStyle.Fill;
+			btnSearchNext.Margin = new Padding(8, 0, 0, 0);
 			btnSearchNext.Click += BtnSearchNext_Click;
 
-			btnSearchClear = GhostButton("Reset", 82, Danger);
-			btnSearchClear.Margin = new Padding(0, 0, 10, 0);
+			btnSearchClear = UiKit.GhostButton("Reset", 76, Danger);
+			btnSearchClear.Dock = DockStyle.Fill;
+			btnSearchClear.Margin = new Padding(8, 0, 0, 0);
 			btnSearchClear.Click += BtnSearchClear_Click;
 
 			lblSearchStatus = new Label
@@ -398,7 +438,7 @@ namespace TLV_Parser
 				ForeColor = LabelCaption,
 				AutoSize = false,
 				Dock = DockStyle.Fill,
-				Margin = new Padding(0),
+				Margin = new Padding(12, 0, 0, 0),
 				TextAlign = ContentAlignment.MiddleLeft,
 				BackColor = Color.Transparent
 			};

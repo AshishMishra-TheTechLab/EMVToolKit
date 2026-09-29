@@ -49,6 +49,7 @@ namespace TLV_Parser
 			btnGenerate.Click        += BtnGenerate_Click;
 			btnSave.Click            += BtnSave_Click;
 			btnClear.Click           += BtnClear_Click;
+			btnBrowseCa.Click        += BtnBrowseCa_Click;
 			lblSavedPath.LinkClicked += LblSavedPath_Click;
 
 			// Input filters
@@ -76,7 +77,7 @@ namespace TLV_Parser
 		private void ApplySchemeFieldStates()
 		{
 			string scheme = cboScheme.SelectedItem?.ToString() ?? "";
-			SetFieldEnabled(txtServiceId, lblServiceId, scheme == "Visa");
+			SetFieldEnabled(txtServiceId, lblServiceId, UsesVisaFormat(scheme));
 		}
 
 		private static void SetFieldEnabled(TextBox tb, Label lbl, bool enabled)
@@ -115,7 +116,8 @@ namespace TLV_Parser
 				new() { Name = "MasterCard", Rid = "A000000004" },
 				new() { Name = "Maal",       Rid = "A000000941" },
 				new() { Name = "Jaywan",     Rid = "A000000912" },
-				new() { Name = "Himyan",     Rid = "A000000884" }
+				new() { Name = "Himyan",     Rid = "A000000884" },
+				new() { Name = "UnionPay",   Rid = "A000000333" }
 			};
 		}
 
@@ -139,6 +141,9 @@ namespace TLV_Parser
 				CaResult result = inputs.Scheme switch
 				{
 					"Visa"       => GenerateVisaCa(inputs),
+					"UnionPay"   => GenerateVisaCa(inputs),         // identical format to Visa; only the file name differs
+					"Maal"       => GenerateVisaCa(inputs),         // Visa CA generation logic
+					"Jaywan"     => GenerateVisaCa(inputs),         // Visa CA generation logic
 					"MasterCard" => GenerateMasterCardCa(inputs),
 					"Himyan"     => GenerateMasterCardCa(inputs),   // identical format to MasterCard
 					_            => null
@@ -153,7 +158,7 @@ namespace TLV_Parser
 				{
 					txtOutput.Text =
 						$"Full CA generation for \"{inputs.Scheme}\" is not implemented yet.\n" +
-						"Only Visa, MasterCard and Himyan are currently supported end-to-end.\n\n" +
+						"Supported end-to-end: Visa, UnionPay, Maal, Jaywan, MasterCard and Himyan.\n\n" +
 						$"Validated inputs:\n" +
 						$"  Scheme      : {inputs.Scheme}\n" +
 						$"  Length      : {inputs.LengthBits} bits\n" +
@@ -211,6 +216,7 @@ namespace TLV_Parser
 
 				// Main record file — raw binary of the final CA record.
 				//   Visa       → {ServiceID}.V{CAIndex}
+				//   UnionPay   → {ServiceID}.C{CAIndex}
 				//   MasterCard → MCI{CAIndex}.sep
 				byte[] recordBytes = HexToBytes(_lastCa.FinalHex);
 				using (var fs = new FileStream(recordPath, FileMode.Create, FileAccess.ReadWrite))
@@ -238,6 +244,19 @@ namespace TLV_Parser
 
 				File.WriteAllText(txtPath, BuildClearDataDump(_lastCa));
 				File.WriteAllText(keyPath, BuildKeyPairDump(_lastCa));
+
+				// Register the new CA in the dictionary so the Certification tab
+				// finds it by RID and index without any typing.
+				try
+				{
+					CaKeyStore.Current.Add(_lastCa.Scheme, _lastCa.Rid, _lastCa.CaIndex, _lastCa.ModulusHex, _lastCa.ExponentHex,
+						$"Generated on the CA tab: {_lastCa.FileName}");
+				}
+				catch (Exception ex)
+				{
+					MessageBox.Show($"The CA record was saved but could not be added to the CA dictionary.\n\n{ex.Message}",
+						"CA Dictionary", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				}
 
 				lblSavedPath.Text = $"Saved → {targetDir}  (click to open)";
 				lblSavedPath.Links.Clear();
@@ -287,8 +306,124 @@ namespace TLV_Parser
 		private void BtnClear_Click(object sender, EventArgs e)
 		{
 			ResetFormFields();
+			txtCaFilePath.Clear();
 			lblSavedPath.Text = "";
 			lblSavedPath.Links.Clear();
+		}
+
+		// ── BROWSE + PARSE AN EXISTING CA RECORD ─────────────────────────
+		// Fills the form from the file and prints the breakdown, including
+		// the self-signature check, in the output pane.
+		private void BtnBrowseCa_Click(object sender, EventArgs e)
+		{
+			using var dlg = new OpenFileDialog
+			{
+				Title = "Select a CA public key record",
+				Filter = "CA record files (*.V*;*.C*;*.sep)|*.V*;*.C*;*.sep|All files (*.*)|*.*"
+			};
+			if (dlg.ShowDialog() != DialogResult.OK) return;
+
+			try
+			{
+				var parsed = CaRecordParser.Parse(File.ReadAllBytes(dlg.FileName));
+
+				txtCaFilePath.Text = dlg.FileName;
+				_lastCa = null;                 // nothing generated: Save Record stays inactive
+				lblSavedPath.Text = "";
+				lblSavedPath.Links.Clear();
+
+				FillFormFrom(parsed);
+				txtOutput.Text = FormatParsedCa(parsed, Path.GetFileName(dlg.FileName), SchemeNameForRid(parsed.Rid));
+			}
+			catch (Exception ex)
+			{
+				MessageBox.Show(
+					$"Could not parse the selected file as a CA record.\n\n{ex.Message}",
+					"CA Parse Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			}
+		}
+
+		private static string SchemeNameForRid(string rid) =>
+			Schemes.FirstOrDefault(s => string.Equals(s.Rid, rid, StringComparison.OrdinalIgnoreCase))?.Name;
+
+		private void FillFormFrom(ParsedCaRecord p)
+		{
+			// Selecting the scheme also sets the RID and enables Service ID
+			// where it applies; unknown RIDs leave the dropdown on "-- Select --".
+			string scheme = SchemeNameForRid(p.Rid);
+			int idx = scheme == null ? 0 : cboScheme.Items.IndexOf(scheme);
+			cboScheme.SelectedIndex = Math.Max(0, idx);
+
+			txtRid.Text     = p.Rid;
+			txtLength.Text  = p.KeyLengthBits.ToString("D4");
+			txtCaIndex.Text = p.CaIndex;
+			txtExpiry.Text  = p.Expiry;
+			if (txtServiceId.Enabled) txtServiceId.Text = p.ServiceId;
+		}
+
+		private static string FormatParsedCa(ParsedCaRecord p, string fileName, string scheme)
+		{
+			var sb = new StringBuilder();
+			sb.AppendLine("════  PARSED CA RECORD  ══════════════════════════════");
+			sb.AppendLine();
+			sb.AppendLine($"  File              : {fileName}");
+			sb.AppendLine($"  Record format     : {p.Format}");
+			sb.AppendLine($"  Scheme (by RID)   : {scheme ?? "Unknown RID (not in schemes.json)"}");
+			sb.AppendLine($"  RID               : {p.Rid}");
+			sb.AppendLine($"  CA Index          : {p.CaIndex}");
+			if (p.Format == "Visa")
+				sb.AppendLine($"  Service Identifier: {p.ServiceId}");
+			else
+				sb.AppendLine($"  Cert Serial No.   : {(p.CertSerial.Length > 0 ? p.CertSerial : "(not recovered)")}");
+			sb.AppendLine($"  Expiry            : {(p.Expiry.Length == 4 ? $"{FormatExpiry(p.Expiry)} ({p.Expiry})" : "(not recovered)")}");
+			sb.AppendLine($"  Key length        : {p.KeyLengthBits} bits ({p.KeyLengthBytes} bytes)");
+			sb.AppendLine($"  Exponent          : {p.ExponentHex}");
+			sb.AppendLine();
+
+			sb.AppendLine("──  VERIFICATION  ────────────────────────────────────");
+			sb.AppendLine($"  Self-signature    : {(p.StructureValid ? "OK" : "FAILED")}");
+			sb.AppendLine($"  Embedded hash     : {(p.HashValid ? "OK" : "FAILED")}");
+			if (p.Format == "Visa")
+				sb.AppendLine($"  File hash         : {(p.FileHashValid ? "OK" : "FAILED")}");
+			sb.AppendLine($"  Result            : {(p.Verified ? "VALID CA RECORD" : "NOT VERIFIED")}");
+			foreach (var problem in p.Problems)
+				sb.AppendLine($"    ! {problem}");
+			sb.AppendLine();
+
+			sb.AppendLine("──  MODULUS  ─────────────────────────────────────────");
+			sb.AppendLine(p.ModulusHex);
+			sb.AppendLine();
+			if (p.Format == "Visa")
+			{
+				sb.AppendLine("──  HASH (in file)  ──────────────────────────────────");
+				sb.AppendLine(p.FileHashHex);
+				sb.AppendLine();
+			}
+			sb.AppendLine("──  HASH (recomputed)  ───────────────────────────────");
+			sb.AppendLine(p.ComputedHashHex);
+			sb.AppendLine();
+			sb.AppendLine("──  SIGNATURE  ───────────────────────────────────────");
+			sb.AppendLine(p.SignatureHex);
+			sb.AppendLine();
+			sb.AppendLine("──  RECOVERED (signature ^ e mod n)  ─────────────────");
+			sb.AppendLine(p.RecoveredHex.Length > 0 ? p.RecoveredHex : "(could not be recovered)");
+			return sb.ToString();
+		}
+
+		// Generates a CA record and returns the binary that Save Record would
+		// write. Lets tests round-trip generation through CaRecordParser.
+		public static byte[] GenerateRecord(string scheme, string rid, string caIndex,
+											string expiryMmYy, int lengthBits, string serviceId)
+		{
+			var i = new Inputs
+			{
+				Scheme = scheme, Rid = rid, CaIndex = caIndex, Expiry = expiryMmYy,
+				LengthBits = lengthBits,
+				ServiceId = (serviceId ?? "").PadRight(8, '0'),
+				CertSerial = GenerateCertSerial()
+			};
+			var result = UsesVisaFormat(scheme) ? GenerateVisaCa(i) : GenerateMasterCardCa(i);
+			return HexToBytes(result.FinalHex);
 		}
 
 		private static string BuildFolderName(CaResult r) =>
@@ -359,7 +494,7 @@ namespace TLV_Parser
 			}
 
 			// Scheme-specific extra field
-			if (schemeName == "Visa")
+			if (UsesVisaFormat(schemeName))
 			{
 				if (inputs.ServiceId.Length < 4 || inputs.ServiceId.Length > 8 || !IsHex(inputs.ServiceId))
 					errors.Add("• Service Identifier must be 4–8 hexadecimal characters.");
@@ -455,8 +590,10 @@ namespace TLV_Parser
 				EncryptedHex = encryptedHex,
 				FinalHex     = finalHex,
 				Base64       = Convert.ToBase64String(HexToBytes(finalHex)),
-				// Original Visa convention: "Service Identifier" + ".V" + "CA Index"
-				FileName     = $"{i.ServiceId}.V{i.CaIndex}"
+				// "Service Identifier" + scheme suffix + "CA Index"
+				//   Visa     → 01010000.V04
+				//   UnionPay → 01010000.C04
+				FileName     = VisaStyleFileName(i.Scheme, i.ServiceId, i.CaIndex)
 			};
 		}
 
@@ -611,6 +748,26 @@ namespace TLV_Parser
 		// Schemes that share the MasterCard CA record / signing layout.
 		private static bool UsesMasterCardFormat(string scheme) =>
 			scheme == "MasterCard" || scheme == "Himyan";
+
+		// Schemes that share the Visa CA record / signing layout
+		// (Service Identifier field, "20"/"21" record headers).
+		public static bool UsesVisaFormat(string scheme) =>
+			scheme == "Visa" || scheme == "UnionPay" || scheme == "Maal" || scheme == "Jaywan";
+
+		// Binary record file name for Visa-format schemes:
+		//   {ServiceID}.{SchemeLetter}{CAIndex}
+		//   Visa     → 01010000.V04
+		//   UnionPay → 01010000.C04
+		//   Maal, Jaywan → 01010000.V04   (same convention as Visa)
+		public static string VisaStyleFileName(string scheme, string serviceId, string caIndex)
+		{
+			string letter = scheme switch
+			{
+				"UnionPay" => "C",
+				_          => "V"
+			};
+			return $"{serviceId}.{letter}{caIndex}";
+		}
 
 		// Three-letter prefix used for the binary record file name.
 		private static string FilePrefixFor(string scheme) => scheme switch

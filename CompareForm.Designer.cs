@@ -98,10 +98,10 @@ namespace TLV_Parser
 				ColumnCount = 1,
 				RowCount = 2,
 				BackColor = Canvas,
-				Padding = new Padding(16, 12, 16, 10)
+				Padding = new Padding(0, 0, 0, 6)   // tab page already supplies the outer margin
 			};
 			root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+			root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));   // 12 gap + 10 + ControlHeight + 10
 			root.Controls.Add(splitMain, 0, 0);
 			root.Controls.Add(actionBar, 0, 1);
 
@@ -120,19 +120,6 @@ namespace TLV_Parser
 			};
 		}
 
-		private Label MakeLegendChip(string text, Color bg, Color fg) => new Label
-		{
-			Text = text,
-			AutoSize = false,
-			Width = 84,
-			Height = 26,
-			Margin = new Padding(6, 8, 0, 0),
-			TextAlign = ContentAlignment.MiddleCenter,
-			BackColor = bg,
-			ForeColor = fg,
-			Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold)
-		};
-
 		// ── EDITOR PANE ─────────────────────────────────────────────────
 		private Control BuildEditorPane(string caption, out SyncedRichTextBox rtb,
 										 out Button browseBtn, EventHandler browseHandler)
@@ -146,8 +133,8 @@ namespace TLV_Parser
 				RowCount = 3,
 				BackColor = Color.Transparent
 			};
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 57));   // 8 + ControlHeight + 8 + 1px rule
 			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
 			var lblCaption = new Label
@@ -157,7 +144,7 @@ namespace TLV_Parser
 				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
 				ForeColor = LabelCaption,
 				TextAlign = ContentAlignment.MiddleLeft,
-				Padding = new Padding(14, 0, 14, 0),
+				Padding = new Padding(14, 6, 14, 0),
 				BackColor = Color.Transparent
 			};
 
@@ -174,9 +161,11 @@ namespace TLV_Parser
 				e.Graphics.DrawLine(pen, 0, toolbar.Height - 1, toolbar.Width, toolbar.Height - 1);
 			};
 
-			browseBtn = PrimaryButton("Browse File…", 130);
-			browseBtn.Height = 34;
-			browseBtn.Dock = DockStyle.Left;
+			// File-picker row, same pattern as IPK Signing: the file name in a
+			// read-only bordered shell, with a ghost Browse button beside it.
+			browseBtn = UiKit.GhostButton("Browse…", 100);
+			browseBtn.Dock = DockStyle.Right;
+			browseBtn.Margin = new Padding(0);
 
 			var lblFileName = new Label
 			{
@@ -184,12 +173,26 @@ namespace TLV_Parser
 				Font = new Font("Segoe UI", 9f, FontStyle.Italic),
 				ForeColor = Color.FromArgb(140, 150, 165),
 				AutoSize = false,
+				AutoEllipsis = true,
 				TextAlign = ContentAlignment.MiddleLeft,
 				Dock = DockStyle.Fill,
-				Padding = new Padding(12, 0, 0, 0)
+				BackColor = InputBg,
+				Padding = new Padding(11, 0, 8, 0)
 			};
 
-			toolbar.Controls.Add(lblFileName);
+			var fileShell = new Panel
+			{
+				Dock = DockStyle.Fill,
+				BackColor = UiKit.BorderInput,   // shows through as a 1px border
+				Padding = new Padding(1)
+			};
+			fileShell.Controls.Add(lblFileName);
+
+			var gap = new Panel { Dock = DockStyle.Right, Width = 8, BackColor = Color.Transparent };
+
+			// Docking runs from the last-added control to the first.
+			toolbar.Controls.Add(fileShell);
+			toolbar.Controls.Add(gap);
 			toolbar.Controls.Add(browseBtn);
 
 			rtb = new SyncedRichTextBox
@@ -245,17 +248,20 @@ namespace TLV_Parser
 				AutoSize = false
 			};
 
-			btnCompare = SuccessButton("Compare", 140);
+			// Primary blue like every other tab main action (was a one-off green).
+			btnCompare = UiKit.PrimaryButton("Compare", 140);
 			btnCompare.Click += BtnCompare_Click;
 
-			btnClear = GhostButton("Clear All", 110, Danger);
+			btnClear = UiKit.GhostButton("Clear All", 110, Danger);
 			btnClear.Click += BtnClear_Click;
 
 			inner.Controls.Add(btnCompare);
 			inner.Controls.Add(btnClear);
-			inner.Controls.Add(MakeLegendChip("Added",    Color.FromArgb(209, 242, 220), Color.FromArgb(20, 110, 50)));
-			inner.Controls.Add(MakeLegendChip("Modified", Color.FromArgb(255, 243, 205), Color.FromArgb(130, 80, 0)));
-			inner.Controls.Add(MakeLegendChip("Removed",  Color.FromArgb(252, 215, 215), Color.FromArgb(160, 30, 30)));
+			// Legend: swatch + caption. These explain the highlight colours and are
+			// not clickable, so they must not look like a third button style.
+			inner.Controls.Add(UiKit.LegendItem("Added",    Color.FromArgb(209, 242, 220), Color.FromArgb(120, 190, 145)));
+			inner.Controls.Add(UiKit.LegendItem("Modified", Color.FromArgb(255, 243, 205), Color.FromArgb(222, 190, 110)));
+			inner.Controls.Add(UiKit.LegendItem("Removed",  Color.FromArgb(252, 215, 215), Color.FromArgb(226, 150, 150)));
 
 			card.Controls.Add(inner);
 			return card;

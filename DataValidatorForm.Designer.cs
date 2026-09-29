@@ -71,86 +71,45 @@ namespace TLV_Parser
 		}
 
 		// ── LEFT: form card ─────────────────────────────────────────────
+		// Stacked layout (label above field) built from the shared UiKit, so
+		// this tab matches IPK Signing. The 96-character field wraps over
+		// three lines instead of scrolling sideways in a single-line box.
 		private Control BuildFormCard()
 		{
 			var card = MakeCard();
+			var stack = UiKit.FormStack(card);
 
-			var layout = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 2,
-				RowCount = 7,
-				BackColor = Color.Transparent,
-				Padding = new Padding(22, 18, 22, 18)
-			};
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			for (int i = 0; i < 4; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));   // spacer
-			layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // buttons
-			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // filler
+			UiKit.AddHeader(stack, "DATA VALIDATION",
+				"Check that DGI 8000 key data was derived from the expected IMK.");
 
-			txtPan      = MakeField("16 numeric digits",                   maxLength: 16);
-			txtPanSeq   = MakeField("2 numeric digits",                    maxLength: 2);
-			txtImkKey   = MakeField("32 or 48 hex characters",             maxLength: 48);
-			txt8000Data = MakeField("96 hex characters (UDK derivation output)", maxLength: 96);
+			txtPan      = UiKit.Field("16 digits", maxLength: 16);
+			txtPanSeq   = UiKit.Field("e.g. 01",   maxLength: 2);
+			txtImkKey   = UiKit.Field("32 or 48 hex characters", maxLength: 48);
+			txt8000Data = UiKit.Field("96 hex characters", maxLength: 96);
+			txt8000Data.Multiline = true;
+			txt8000Data.WordWrap = true;
+			txt8000Data.AcceptsReturn = false;
 
-			lblPan      = MakeLabel("PAN");
-			lblPanSeq   = MakeLabel("PAN Sequence");
-			lblImkKey   = MakeLabel("IMK Key");
-			lbl8000Data = MakeLabel("8000 Data");
+			lblPan      = UiKit.FieldLabel("PAN");
+			lblPanSeq   = UiKit.FieldLabel("PAN sequence");
+			lblImkKey   = UiKit.FieldLabel("IMK key");
+			lbl8000Data = UiKit.FieldLabel("DGI 8000 data");
 
-			int r = 0;
-			layout.Controls.Add(lblPan,      0, r); layout.Controls.Add(WrapInput(txtPan),      1, r++);
-			layout.Controls.Add(lblPanSeq,   0, r); layout.Controls.Add(WrapInput(txtPanSeq),   1, r++);
-			layout.Controls.Add(lblImkKey,   0, r); layout.Controls.Add(WrapInput(txtImkKey),   1, r++);
-			layout.Controls.Add(lbl8000Data, 0, r); layout.Controls.Add(WrapInput(txt8000Data), 1, r++);
+			UiKit.AddRow(stack, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblPan, UiKit.InputShell(txtPan), "Test PANs only."),
+				UiKit.FieldBlock(lblPanSeq, UiKit.InputShell(txtPanSeq), "2 digits."),
+				leftPercent: 64f));
+			UiKit.AddRow(stack, UiKit.FieldBlock(lblImkKey, UiKit.InputShell(txtImkKey),
+				"Double or triple length issuer master key, in hex."));
+			UiKit.AddRow(stack, UiKit.FieldBlock(lbl8000Data, UiKit.InputShell(txt8000Data, height: 84),
+				"The UDK derivation output from DGI 8000."));
 
-			var spacer = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-			layout.Controls.Add(spacer, 0, r); layout.SetColumnSpan(spacer, 2); r++;
+			UiKit.AddRow(stack, UiKit.Divider());
 
-			var buttonRow = new FlowLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				FlowDirection = FlowDirection.LeftToRight,
-				WrapContents = true,
-				AutoSize = true,
-				AutoSizeMode = AutoSizeMode.GrowAndShrink,
-				BackColor = Color.Transparent,
-				Padding = new Padding(0, 4, 0, 4)
-			};
-			btnValidate = PrimaryButton("Validate Data", 150);
-			btnClear    = GhostButton("Clear", 90);
-			buttonRow.Controls.Add(btnValidate);
-			buttonRow.Controls.Add(btnClear);
-			layout.Controls.Add(buttonRow, 0, r); layout.SetColumnSpan(buttonRow, 2); r++;
+			btnValidate = UiKit.PrimaryButton("Validate Data", 150);
+			btnClear    = UiKit.GhostButton("Clear", 90, UiKit.Danger);
+			UiKit.AddRow(stack, UiKit.ButtonRow(btnValidate, btnClear));
 
-			var title = new Label
-			{
-				Text = "DATA VALIDATION",
-				Dock = DockStyle.Top,
-				Height = 22,
-				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-				ForeColor = LabelCaption,
-				TextAlign = ContentAlignment.MiddleLeft
-			};
-
-			var wrap = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 1,
-				RowCount = 2,
-				BackColor = Color.Transparent,
-				Padding = new Padding(0)
-			};
-			wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-			wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-			var titleWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(22, 14, 22, 0) };
-			titleWrap.Controls.Add(title);
-			wrap.Controls.Add(titleWrap, 0, 0);
-			wrap.Controls.Add(layout, 0, 1);
-
-			card.Controls.Add(wrap);
 			return card;
 		}
 

@@ -30,10 +30,18 @@
 
   <ItemGroup>
     <Compile Remove="TextComparer - Copy.cs" />
+    <Compile Remove="TLV_Parser.Tests\**" />
+    <None Remove="TLV_Parser.Tests\**" />
   </ItemGroup>
 
   <ItemGroup>
     <None Update="schemes.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="ca-keys.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="TagCatalog\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
