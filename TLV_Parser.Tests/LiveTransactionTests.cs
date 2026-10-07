@@ -37,7 +37,7 @@ public class LiveTransactionTests
 		private readonly string _udkSmi = EmvCrypto.DeriveMasterKey(Pan, Psn, ImkSmi);
 		private string _un = "";
 
-		private string Aip => ExtAuth ? "3C00" : "3800";
+		private string Aip => ExtAuth ? "1C00" : "1800";   // CVM + terminal risk management (+ EXTERNAL AUTHENTICATE); no ODA bits, the card carries no certificates
 		private string Cdol1 => "9F02069F03069F1A0295055F2A029A039C019F3704";
 		private string Cdol2 => ExtAuth ? "8A029F3704" : "910A8A029F3704";
 		private string Iad(string cvr) => "06" + "01" + (Method == EmvCrypto.AcMethod.VisaCvn10 ? "0A" : "12") + cvr;
@@ -65,7 +65,7 @@ public class LiveTransactionTests
 				return T("77", T("82", Aip) + T("94", "08010100")) + "9000";
 			}
 			if (a == "00B2010C00")
-				return T("70", T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82")) + "9000";
+				return T("70", T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", "544553542F43415244") + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82")) + "9000";   // 5F20 TEST/CARD: mandatory over contact
 			if (a.StartsWith("80AE"))
 			{
 				int p1 = Convert.ToInt32(a.Substring(4, 2), 16);
@@ -293,7 +293,7 @@ public class MChipTransactionTests
 				return T("6F", T("84", NameHex(EmvCardReader.PpseName)) + T("A5", T("BF0C", T("61", T("4F", Aid) + T("50", NameHex("MASTERCARD")))))) + "9000";
 			if (a == SelectApdu(Aid)) return T("6F", T("84", Aid) + T("A5", T("50", NameHex("MASTERCARD")) + T("9F38", "9F3704"))) + "9000";
 			if (a.StartsWith("80A80000")) { _un = a.Substring(14, 8); return T("77", T("82", Aip) + T("94", "08010100")) + "9000"; }
-			if (a == "00B2010C00") return T("70", T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82")) + "9000";
+			if (a == "00B2010C00") return T("70", T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", "544553542F43415244") + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82")) + "9000";   // 5F20 TEST/CARD: mandatory over contact
 			if (a.StartsWith("80AE"))
 			{
 				int p1 = Convert.ToInt32(a.Substring(4, 2), 16);

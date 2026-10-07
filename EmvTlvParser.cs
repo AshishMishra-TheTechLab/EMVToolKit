@@ -304,8 +304,18 @@ namespace TLV_Parser
 					index += 2;
 				}
 
-				// ── Special tag: 9F26 ────────────────────────────────────
-				if (tag == "9F26")
+				// ── Legacy special cases for 9F26 / 9F4B ─────────────────
+				// Kept for the perso dumps they were written for, but only when the
+				// data does not read as a normal TLV: a GENERATE AC or GPO response
+				// carries 9F26 08 <AC> and 9F4B <len> <signature> as standard BER-TLV.
+				bool standardTlvFits = false;
+				if (tag == "9F26" || tag == "9F4B")
+				{
+					int peek = index;
+					try { int len = ReadLength(data, ref peek, dgi, tag); standardTlvFits = len >= 0 && peek + len * 2 <= data.Length && !(tag == "9F26" && len != 8); }
+					catch { standardTlvFits = false; }
+				}
+				if (tag == "9F26" && !standardTlvFits)
 				{
 					if (index - 4 + 18 > data.Length) break;
 
@@ -326,8 +336,7 @@ namespace TLV_Parser
 					continue;
 				}
 
-				// ── Special tag: 9F4B ────────────────────────────────────
-				if (tag == "9F4B")
+				if (tag == "9F4B" && !standardTlvFits)
 				{
 					if (index + 4 > data.Length) break;
 

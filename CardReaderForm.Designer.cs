@@ -19,14 +19,18 @@ namespace TLV_Parser
 		// TAC_DEFAULT (terminal action codes). 95 and 9F34 are not listed: the
 		// terminal stages compute them; add a line to force a value.
 		public const string DefaultTerminalData = "9F40=8365F200F0\r\nDF3A=0040000000\r\n9F33=20E0C8\r\n9F09=0002\r\n9F15=0000\r\n9F35=22\r\n9F1C=0000000000000000\r\nDF16=0000\r\nFLOOR=000000000000\r\nTAC_DENIAL=0010000000\r\nTAC_ONLINE=DC4004F800\r\nTAC_DEFAULT=DC4000A800";
-		private ComboBox cboReader, cboAid, cboArpc, cboScript, cboFirstAc, cboScriptTiming;
+		private ComboBox cboReader, cboAid, cboArpc, cboScript, cboFirstAc, cboOda;
+		private Label lblOda, lblStageDetail;
 		private Button btnRefresh, btnRead, btnClear, btnToParser, btnReport, btnTransaction;
+		private Control interfaceBar = null!;
 		private TextBox txtAmount, txtCountry, txtCurrency, txtImkAc, txtImkSmi, txtImkSmc, txtCsu, txtTerminal, txtPin;
-		private Label lblReader, lblAid, lblAmount, lblCountry, lblCurrency, lblStatus, lblImkAc, lblImkSmi, lblImkSmc, lblArpc, lblScript, lblCsu, lblTerminal, lblPin, lblFirstAc, lblScriptTiming;
+		private Label lblReader, lblAid, lblAmount, lblCountry, lblCurrency, lblStatus, lblImkAc, lblImkSmi, lblImkSmc, lblArpc, lblScript, lblCsu, lblTerminal, lblPin, lblFirstAc;
 		private LinkLabel lblSavedPath;
 		private RichTextBox txtTrace;
 		private ListView lvStages;
 		private Label lblVerdict;
+		private ListView lvChecks;
+		private Action<int> selectResultsView = _ => { };
 		private CardFacePanel cardFace;
 		private Action<int> selectInterface;
 		private int _interfaceIndex;
@@ -94,6 +98,7 @@ namespace TLV_Parser
 			lblAid = UiKit.FieldLabel("Application");
 			var seg = UiKit.Segmented(new[] { "Auto", "Contact", "Contactless" }, i => _interfaceIndex = i, out selectInterface);
 			seg.Margin = new Padding(0);
+			interfaceBar = seg;
 			UiKit.AddRow(stack, UiKit.TwoColumns(
 				UiKit.FieldBlock(lblReader, pick, null),
 				UiKit.FieldBlock(UiKit.FieldLabel("Interface"), seg, null), leftPercent: 62f));
@@ -131,13 +136,13 @@ namespace TLV_Parser
 			cboArpc.Items.AddRange(new object[] { "Auto (by CVN)", "Method 1 (ARC)", "Method 2 (CSU)" });
 			cboArpc.SelectedIndex = 0;
 			cboScript = UiKit.Dropdown();
-			cboScript.Items.AddRange(new object[] { "No script", "PIN UNBLOCK", "APPLICATION UNBLOCK" });
+			cboScript.Items.AddRange(new object[] { "No script", "PIN UNBLOCK after final AC (72)", "PIN UNBLOCK before final AC (71)", "APPLICATION UNBLOCK after final AC (72)", "APPLICATION UNBLOCK before final AC (71)" });
 			cboScript.SelectedIndex = 0;
 			txtCsu = UiKit.Field("08800000", maxLength: 8);
 			txtCsu.Text = "08800000";
 			lblArpc = UiKit.FieldLabel("ARPC");
 			lblCsu = UiKit.FieldLabel("CSU (method 2)");
-			lblScript = UiKit.FieldLabel("Issuer script after TC");
+			lblScript = UiKit.FieldLabel("Issuer script");
 			UiKit.AddRow(stack, UiKit.ThreeColumns(
 				UiKit.FieldBlock(lblArpc, UiKit.ComboShell(cboArpc), null),
 				UiKit.FieldBlock(lblCsu, UiKit.InputShell(txtCsu), null),
@@ -149,23 +154,24 @@ namespace TLV_Parser
 			cboFirstAc = UiKit.Dropdown();
 			cboFirstAc.Items.AddRange(new object[] { "Terminal action analysis", "ARQC (go online)", "TC (approve offline)", "AAC (decline)", "ARQC, then unable to go online" });
 			cboFirstAc.SelectedIndex = 0;
-			cboScriptTiming = UiKit.Dropdown();
-			cboScriptTiming.Items.AddRange(new object[] { "After final AC (72)", "Before final AC (71)" });
-			cboScriptTiming.SelectedIndex = 0;
+			cboOda = UiKit.Dropdown();
+			cboOda.Items.AddRange(new object[] { "None", "Auto (what the card offers)", "DDA and CDA", "DDA only", "CDA only" });
+			cboOda.SelectedIndex = 1;
 			lblPin = UiKit.FieldLabel("Offline PIN");
 			lblFirstAc = UiKit.FieldLabel("First GENERATE AC");
-			lblScriptTiming = UiKit.FieldLabel("Script timing");
+			lblOda = UiKit.FieldLabel("Offline data authentication");
 			UiKit.AddRow(stack, UiKit.ThreeColumns(
 				UiKit.FieldBlock(lblPin, UiKit.InputShell(txtPin), null),
 				UiKit.FieldBlock(lblFirstAc, UiKit.ComboShell(cboFirstAc), null),
-				UiKit.FieldBlock(lblScriptTiming, UiKit.ComboShell(cboScriptTiming), null)));
+				UiKit.FieldBlock(lblOda, UiKit.ComboShell(cboOda), null)));
 
 			// One row of actions
 			btnRead = UiKit.PrimaryButton("Read Card", 110);
 			btnTransaction = UiKit.PrimaryButton("Run Transaction", 150);
 			btnClear = UiKit.GhostButton("Clear", 72, UiKit.Danger);
 			btnToParser = UiKit.GhostButton("To Parser", 100);
-			btnReport = UiKit.GhostButton("Report…", 100);
+			btnReport = UiKit.GhostButton("Report", 92);
+			btnClear.Width = 72; btnToParser.Width = 100; btnRead.Width = 110; btnTransaction.Width = 150;
 			btnToParser.Enabled = btnReport.Enabled = false;
 			UiKit.AddRow(stack, UiKit.ButtonRow(btnRead, btnTransaction, btnClear, btnToParser, btnReport));
 
@@ -187,10 +193,9 @@ namespace TLV_Parser
 				BackColor = Color.Transparent, Margin = new Padding(1, 6, 0, 0), MaximumSize = new Size(330, 0)
 			};
 			var right = UiKit.SubStack();
-			right.Controls.Add(UiKit.FieldBlock(lblTerminal, UiKit.InputShell(txtTerminal, height: 118), null));
+			right.Controls.Add(UiKit.FieldBlock(lblTerminal, UiKit.InputShell(txtTerminal, height: 90), null));
 			right.Controls.Add(lblStatus);
 			lblSavedPath = UiKit.SavedPathLink();
-			lblSavedPath.MaximumSize = new Size(330, 0);
 			right.Controls.Add(lblSavedPath);
 			var bottom = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent, Margin = new Padding(0) };
 			bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 312));
@@ -239,10 +244,11 @@ namespace TLV_Parser
 		private Control BuildResultsCard()
 		{
 			var card = UiKit.Card();
-			var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.Transparent, Padding = new Padding(22, 14, 22, 12) };
+			var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Color.Transparent, Padding = new Padding(22, 14, 22, 12) };
 			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // caption
 			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));   // banner
-			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // stage list
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));   // view switch
+			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // stage list / validation checks
 
 			layout.Controls.Add(new Label
 			{
@@ -258,17 +264,49 @@ namespace TLV_Parser
 			};
 			layout.Controls.Add(lblVerdict, 0, 1);
 
+			// Transaction flow (the stages) or the validation checks a PVT run makes.
+			var views = UiKit.Segmented(new[] { "Transaction flow", "Validation checks" }, ShowResultsView, out selectResultsView);
+			views.Margin = new Padding(0, 0, 0, 6);
+			layout.Controls.Add(views, 0, 2);
+
 			lvStages = new ListView
 			{
 				Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false,
-				MultiSelect = false, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 9.5f),
-				BackColor = UiKit.InputBg, HeaderStyle = ColumnHeaderStyle.Nonclickable
+				MultiSelect = false, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 9.5f),
+				BackColor = Color.White, HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true, OwnerDraw = true
 			};
-			lvStages.Columns.Add("Stage", 240);
-			lvStages.Columns.Add("Status", 80);
+			lvStages.Columns.Add("Stage", 250);
+			lvStages.Columns.Add("Status", 96);
 			lvStages.Columns.Add("Result", 900);
 			lvStages.Resize += (s, e) => { try { lvStages.Columns[2].Width = Math.Max(200, lvStages.ClientSize.Width - lvStages.Columns[0].Width - lvStages.Columns[1].Width - 4); } catch { } };
-			layout.Controls.Add(lvStages, 0, 2);
+			lvChecks = new ListView
+			{
+				Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, Visible = false,
+				MultiSelect = false, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 9.5f),
+				BackColor = Color.White, HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true, OwnerDraw = true
+			};
+			lvChecks.Columns.Add("Check", 230);
+			lvChecks.Columns.Add("Group", 150);
+			lvChecks.Columns.Add("Status", 96);
+			lvChecks.Columns.Add("Result", 900);
+			lvChecks.Resize += (s, e) => { try { lvChecks.Columns[3].Width = Math.Max(200, lvChecks.ClientSize.Width - lvChecks.Columns[0].Width - lvChecks.Columns[1].Width - lvChecks.Columns[2].Width - 4); } catch { } };
+			StyleStageList();
+			var listWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(1), Margin = new Padding(0) };
+			listWrap.Paint += (s, e) => { using var p = new Pen(UiKit.BorderInput, 1); e.Graphics.DrawRectangle(p, 0, 0, listWrap.Width - 1, listWrap.Height - 1); };
+			listWrap.Controls.Add(lvStages);
+			listWrap.Controls.Add(lvChecks);
+			layout.Controls.Add(listWrap, 0, 3);
+
+			// The full result of the selected row, since a row can only show one line.
+			layout.RowCount = 5;
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+			lblStageDetail = new Label
+			{
+				Dock = DockStyle.Fill, AutoSize = false, Font = new Font("Segoe UI", 9.25f), ForeColor = UiKit.TextPrimary,
+				BackColor = Color.Transparent, TextAlign = ContentAlignment.TopLeft, Padding = new Padding(2, 6, 2, 0),
+				Text = "Select a stage to read its full result; the APDU trace jumps to it."
+			};
+			layout.Controls.Add(lblStageDetail, 0, 4);
 			card.Controls.Add(layout);
 			return card;
 		}

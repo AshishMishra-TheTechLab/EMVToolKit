@@ -13,7 +13,6 @@ namespace TLV_Parser
 		private Button btnSave;
 		private Button btnClear;
 		private ToolStripStatusLabel lblStatus;
-		private ToolStripStatusLabel lblScheme;
 		private TextBox txtSearch;
 		private Button btnSearchNext;
 		private Button btnSearchPrev;
@@ -161,10 +160,12 @@ namespace TLV_Parser
 				Dock = DockStyle.Fill,
 				Appearance = TabAppearance.Normal,
 				SizeMode = TabSizeMode.Fixed,
-				ItemSize = new Size(160, 30),
+				ItemSize = new Size(170, 36),
 				Padding = new Point(18, 6),
-				Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold)
+				Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold),
+				DrawMode = TabDrawMode.OwnerDrawFixed
 			};
+			UiKit.StyleTabs(tabs);
 			tabs.TabPages.Add(tabParser);
 			tabs.TabPages.Add(tabCompare);
 			tabs.TabPages.Add(tabCa);
@@ -287,17 +288,7 @@ namespace TLV_Parser
 				TextAlign = ContentAlignment.MiddleRight
 			};
 
-			lblScheme = new ToolStripStatusLabel
-			{
-				Text = "Scheme: —",
-				ForeColor = TextSecondary,
-				Font = new Font("Segoe UI", 9f),
-				TextAlign = ContentAlignment.MiddleRight,
-				Margin = new Padding(0, 0, 16, 0)
-			};
-
 			strip.Items.Add(lblStatus);
-			strip.Items.Add(lblScheme);
 			strip.Items.Add(lblVersion);
 			return strip;
 		}

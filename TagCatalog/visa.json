@@ -16,6 +16,7 @@
     { "tag": "9F63", "name": "Offline Counter Initial Value" },
     { "tag": "9F68", "name": "Card Additional Processes" },
     { "tag": "9F6E", "name": "Form Factor Indicator (FFI)" },
+    { "tag": "9F7C", "name": "Customer Exclusive Data (CED)" },
     { "tag": "9F72", "name": "Consecutive Transaction Limit (International - Country)" },
     { "tag": "9F73", "name": "Currency Conversion Factor" },
     { "tag": "9F75", "name": "Cumulative Total Transaction Amount Limit - Dual Currency" },

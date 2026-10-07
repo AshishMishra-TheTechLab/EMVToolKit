@@ -41,6 +41,8 @@ namespace TLV_Parser
 			NoSmartcard => "No card in the reader.",
 			RemovedCard => "The card was removed.",
 			UnresponsiveCard or UnpoweredCard => "The card did not respond; reseat it or try the other interface.",
+			0x8010002F => "Communication with the card was lost: it left the field or moved during the commands. Hold it still on the reader.",
+			0x80100068 => "The card was reset by another application or reader event.",
 			_ => $"PC/SC error 0x{code:X8}"
 		};
 

@@ -15,6 +15,7 @@
     { "tag": "9F66", "name": "PUNATC (Track 2)" },
     { "tag": "9F67", "name": "NATC (Track 2)" },
     { "tag": "9F6E", "name": "Third Party Data" },
+    { "tag": "9F7C", "name": "Merchant Custom Data" },
     { "tag": "C3",   "name": "Card Issuer Action Code - Decline" },
     { "tag": "C4",   "name": "Card Issuer Action Code - Default" },
     { "tag": "C5",   "name": "Card Issuer Action Code - Online" },

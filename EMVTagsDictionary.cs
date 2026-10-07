@@ -1170,6 +1170,12 @@
 			});
 			tagsDictionary.Add(new TagsDictionary
 			{
+				Template = "",
+				Tags = "9F7C",
+				Name = "Merchant Custom Data / Customer Exclusive Data"
+			});
+			tagsDictionary.Add(new TagsDictionary
+			{
 				Template = "6F",
 				Tags = "A5",
 				Name = "File Control Information (FCI) Proprietary Template"

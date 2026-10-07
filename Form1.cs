@@ -40,7 +40,6 @@ namespace TLV_Parser
 				int total = CountAll(parsed);
 				lblStatus.Text = $"●  Done — {total} tags";
 				lblStatus.ForeColor = Color.FromArgb(34, 163, 105);
-				UpdateSchemeLabel();
 			}
 			catch (Exception ex)
 			{
@@ -303,25 +302,6 @@ namespace TLV_Parser
 			lblSearchStatus.Text = "";
 			lblSearchStatus.ForeColor = Color.FromArgb(100, 110, 130);
 			RestoreOutputColors();
-		}
-
-		// ── SCHEME STATUS ────────────────────────────────────────────────
-		// The scheme is always auto-detected from tag 4F / 84; this only
-		// reports the outcome on the status bar.
-		private void UpdateSchemeLabel()
-		{
-			lblScheme.Text = _parser.SchemeStatus;
-			lblScheme.ForeColor = _parser.Scheme != null
-				? Color.FromArgb(58, 120, 210)
-				: Color.FromArgb(195, 120, 20);
-
-			// Surface catalogue problems once, on the status bar tooltip.
-			var problems = new List<string>();
-			if (_parser.Catalog.CommonLoadError != null) problems.Add(_parser.Catalog.CommonLoadError);
-			if (_parser.Scheme?.LoadError != null) problems.Add(_parser.Scheme.LoadError);
-			lblScheme.ToolTipText = problems.Count > 0
-				? string.Join(Environment.NewLine, problems)
-				: $"Catalogue folder: {_parser.Catalog.Directory}";
 		}
 
 		// ── RESTORE ORIGINAL COLORED OUTPUT ──────────────────────────────

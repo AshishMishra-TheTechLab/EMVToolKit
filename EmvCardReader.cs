@@ -11,18 +11,29 @@ namespace TLV_Parser
 		public string Amount = "000000000100", Country = "0784", Currency = "0784";
 		public string Date = DateTime.Today.ToString("yyMMdd"), Time = DateTime.Now.ToString("HHmmss");
 		public string? Un;                       // null: random per read
-		public string Ttq = "B6004000";          // 9F66: MSD, qVSDC, EMV contact, online PIN, signature
+		public string Ttq = "B6004000";          // 9F66: MSD, qVSDC, EMV contact, online PIN, signature; the ODA bit is added only when offline data authentication is planned (see TtqWithOda)
 		public string? PreferredAid;             // pick this AID when the directory lists several
 		public bool GetData = true;              // GET DATA for ATC, last online ATC, PIN try counter, log format
 		public bool ReadLog = true;              // follow 9F4D: GET DATA 9F4F and the log records
 		public Dictionary<string, string> Terminal = new(StringComparer.OrdinalIgnoreCase);   // terminal data that beats the defaults (tag → hex)
 		public Func<string, string, RsaPublicKey?>? CaLookup;   // (RID, CA index) → CA public key, for offline data authentication
+		public Action<string>? OnSection;        // progress: called with each section title as the read proceeds
+		public Action<string>? OnTrace;          // progress: called with every trace line (commands, responses, working) as it is written
 		// Terminal risk parameters and action codes (EMV Book 3 §10.6, §10.7).
 		public string FloorLimit = "000000000000";   // zero: every amount goes online, as most test terminals are set
 		public string TacDenial = "0010000000", TacOnline = "DC4004F800", TacDefault = "DC4000A800";
 	}
 
 	public enum StageStatus { Pass, Fail, Warn, Info, NotRun }
+
+	// The APDU trace, with a hook so the progress window can show each line
+	// under the step it belongs to while the run is still going.
+	public sealed class TraceList : List<string>
+	{
+		public Action<string>? OnLine;
+		public new void Add(string line) { base.Add(line); OnLine?.Invoke(line); }
+		public new void AddRange(IEnumerable<string> lines) { foreach (var l in lines) Add(l); }
+	}
 
 	public sealed class StageResult
 	{
@@ -43,11 +54,14 @@ namespace TLV_Parser
 		public string Reader = "", Atr = "", Interface = "", Aid = "", Label = "";
 		public string Fci = "";                  // inside 6F
 		public string PdolData = "";             // what went into the GPO (for the CDA hash)
+		public EmvCardReader.AcResponse? GpoAc;   // set when an EMV-mode contactless GPO already carried the cryptogram
+		public Action<string>? OnSection;          // progress callback, one call per section
 		public string Tvr = "0000000000";        // terminal verification results built up by the terminal-side stages
 		public string TerminalDecision = "", DefaultDecision = "";   // ARQC / TC / AAC from terminal action analysis; what to do when unable to go online
 		public string LogFormat = "";            // 9F4F
 		public readonly List<CardLogEntry> Log = new();
 		public RsaPublicKey? IssuerKey, IccKey;  // recovered by offline data authentication when a CA key was available
+		public RsaPublicKey? CaKeyUsed;              // the CA public key the certificate chain was verified against
 		public bool? OdaVerified;                // null: not attempted
 		public readonly List<EmvCardReader.DataCheck> DataChecks = new();   // PAN / expiry / name points, each with a verdict
 		public readonly List<string> OdaLines = new();
@@ -56,6 +70,7 @@ namespace TLV_Parser
 		public readonly List<(string Title, int Start)> Sections = new();
 		public void Section(string title)
 		{
+			OnSection?.Invoke(title);
 			Trace.Add("");
 			Trace.Add($"──── {title} ────");
 			Sections.Add((title, Trace.Count));
@@ -85,7 +100,16 @@ namespace TLV_Parser
 		public readonly Dictionary<string, string> AidLabels = new(StringComparer.OrdinalIgnoreCase);   // AID → application label from the directory
 		public readonly List<(int Sfi, int Rec, string Hex)> Records = new();
 		public readonly Dictionary<string, string> Data = new();   // GET DATA results, tag → value
-		public readonly List<string> Trace = new();
+		// Raw responses kept for the validation checks (Fime PVT style): the
+		// directory FCI, the directory records, the application FCI, the GPO,
+		// every READ RECORD with its status word, every GET DATA response,
+		// INTERNAL AUTHENTICATE and the first GENERATE AC.
+		public string PseFciRaw = "", PpseFciRaw = "", AppFciRaw = "", GpoRaw = "", InternalAuthRaw = "", GenAcRaw = "", GenAcRequest = "";
+		public readonly List<string> PseRecordsRaw = new();
+		public readonly List<(int Sfi, int Rec, string Hex, string Sw)> RecordsRaw = new();
+		public readonly Dictionary<string, string> GetDataRaw = new();
+		public readonly List<PvtCheck> Checks = new();
+		public readonly TraceList Trace = new();
 		public readonly List<string> Warnings = new();
 		public string Perso = "";                // the read image in XEMV DGI form
 		public CardImage? Image;
@@ -101,6 +125,8 @@ namespace TLV_Parser
 		public static CardReadResult Read(ICardTransport card, ReadOptions opt, TagCatalog? catalog = null)
 		{
 			var r = new CardReadResult { Reader = card.Name, Atr = card.Atr };
+			r.OnSection = opt.OnSection;
+			r.Trace.OnLine = opt.OnTrace;
 			r.Section("RESET");
 			r.Trace.Add($"Reader  {card.Name}");
 			r.Trace.Add($"ATR     {card.Atr}");
@@ -110,17 +136,19 @@ namespace TLV_Parser
 			// 1. Directory: PPSE for contactless, PSE for contact, then the RIDs
 			//    of the known schemes by partial selection.
 			r.Section("APPLICATION SELECTION");
+			string? hint = ReaderHint(card.Name) ?? AtrHint(card.Atr);
 			var order = opt.Interface switch
 			{
 				ReadInterface.Contact => new[] { PseName, PpseName },
 				ReadInterface.Contactless => new[] { PpseName, PseName },
-				_ => new[] { PpseName, PseName }
+				_ => hint == "contact" ? new[] { PseName, PpseName } : new[] { PpseName, PseName }
 			};
 			foreach (var name in order)
 			{
 				var (resp, sw) = Select(card, r, Encoding.ASCII.GetBytes(name), $"SELECT {name}");
 				if (sw != "9000") continue;
-				r.Interface = name == PpseName ? "contactless" : "contact";
+				if (name == PpseName) r.PpseFciRaw = resp; else r.PseFciRaw = resp;
+				r.Interface = InterfaceOf(opt.Interface, card.Name, card.Atr, name == PpseName);
 				if (name == PpseName) ListPpse(resp, r);
 				else ListPse(card, resp, r);
 				if (r.Aids.Count > 0) break;
@@ -137,13 +165,14 @@ namespace TLV_Parser
 				}
 			}
 			if (r.Aids.Count == 0) throw new CardReadException("The card has no payment application this tool knows how to select.", r);
-			if (r.Interface == "") r.Interface = opt.Interface == ReadInterface.Contact ? "contact" : opt.Interface == ReadInterface.Contactless ? "contactless" : "unknown";
+			if (r.Interface == "") r.Interface = opt.Interface == ReadInterface.Contact ? "contact" : opt.Interface == ReadInterface.Contactless ? "contactless" : ReaderHint(card.Name) ?? AtrHint(card.Atr) ?? "unknown";
 			r.Trace.Add("Applications: " + string.Join(", ", r.Aids.Select(a => r.AidLabels.TryGetValue(a, out var l) && l.Length > 0 ? $"{a} ({l})" : a)));
 
 			// 2. SELECT AID
 			r.Aid = opt.PreferredAid != null && r.Aids.Contains(opt.PreferredAid, StringComparer.OrdinalIgnoreCase) ? opt.PreferredAid : r.Aids[0];
 			var (fciResp, fciSw) = Select(card, r, HexUtil.Bytes(r.Aid), $"SELECT AID {r.Aid}");
 			if (fciSw != "9000") throw new CardReadException($"SELECT AID {r.Aid} failed with {fciSw}.", r);
+			r.AppFciRaw = fciResp;
 			r.Fci = Ber.Inner6F(fciResp);
 			string a5 = Ber.Find(r.Fci, "A5") ?? r.Fci;   // proprietary template holds the label and PDOL
 			r.Label = Ber.Find(a5, "50") is { } lbl ? Ascii(lbl) : "";
@@ -161,6 +190,7 @@ namespace TLV_Parser
 			string gpoData = "83" + HexUtil.BerLength(pdolData.Length / 2) + pdolData;
 			var (gpoResp, gpoSw) = Send(card, r, "GET PROCESSING OPTIONS", "80A80000" + (gpoData.Length / 2).ToString("X2") + gpoData + "00");
 			if (gpoSw != "9000") throw new CardReadException($"GET PROCESSING OPTIONS failed with {gpoSw}" + (gpoSw == "6985" ? " (conditions of use not satisfied: the card declined the terminal profile in the PDOL data)" : "") + ".", r);
+			r.GpoRaw = gpoResp;
 			ParseGpo(gpoResp, r);
 			r.Trace.Add($"  AIP {r.Aip}: {AipText(r.Aip)}");
 			r.Trace.Add($"  AFL {r.Afl}: {AflText(r.Afl)}");
@@ -176,6 +206,7 @@ namespace TLV_Parser
 					for (int rec = first; rec <= last; rec++)
 					{
 						var (recResp, recSw) = Send(card, r, $"READ RECORD SFI {sfi} record {rec}", $"00B2{rec:X2}{(sfi << 3) | 4:X2}00");
+						r.RecordsRaw.Add((sfi, rec, recResp, recSw));
 						if (recSw != "9000") { r.Warnings.Add($"READ RECORD SFI {sfi} record {rec} failed with {recSw}."); continue; }
 						r.Records.Add((sfi, rec, recResp));
 					}
@@ -194,7 +225,7 @@ namespace TLV_Parser
 				foreach (var tag in tags)
 				{
 					var (resp, sw) = Send(card, r, $"GET DATA {tag} ({catalog.ResolveName(tag, scheme)})", $"80CA{tag}00");
-					if (sw == "9000" && resp.Length > 0) r.Data[tag] = Ber.Find(resp, tag) ?? resp;
+					if (sw == "9000" && resp.Length > 0) { r.Data[tag] = Ber.Find(resp, tag) ?? resp; r.GetDataRaw[tag] = resp; }
 				}
 				if (r.Data.TryGetValue("DF13", out var df13) && scheme?.Name is "Jaywan")
 					r.Trace.AddRange(IadDecoder.ApplicationControlRuPay(df13).Select(l => "  " + l));
@@ -234,12 +265,30 @@ namespace TLV_Parser
 				: r.Warnings.FirstOrDefault(w => w.StartsWith("CA key")) ?? "No certificates on the card", "OFFLINE DATA AUTHENTICATION");
 			if (r.OdaVerified == false) SetTvr(r, 1, r.Image?.First("93") != null ? Tvr1SdaFailed : Tvr1DdaFailed);
 			else if (r.OdaVerified == null && r.Image?.First("8F") != null) SetTvr(r, 1, Tvr1OdaNotPerformed);
-			if (r.Image != null)
+			if (r.Image != null && r.GpoAc != null)
+			{
+				// EMV-mode contactless: the card decided in the GPO; the terminal's risk
+				// management and action analysis have no GENERATE AC to drive.
+				r.Stage("Terminal risk management", StageStatus.Info, "Not applicable: EMV-mode contactless, the card completed the transaction in the GPO response");
+				r.Stage("Terminal action analysis", StageStatus.Info, $"Not applicable: the card decided at GPO ({LiveTransaction.CidName(r.GpoAc.Cid)}); TVR {r.Tvr}");
+				r.TerminalDecision = LiveTransaction.CidName(r.GpoAc.Cid);
+			}
+			else if (r.Image != null)
 			{
 				TerminalRiskManagement(r, opt);
 				r.TerminalDecision = TerminalActionAnalysis(r, opt);
 			}
+			RunChecks(r, null, catalog, null);
 			return r;
+		}
+
+		// The personalisation-validation checks are recomputed after every
+		// read, transaction or ODA run so they see the latest captured data.
+		public static void RunChecks(CardReadResult r, LiveTransactionResult? txn, TagCatalog catalog, LiveTransactionOptions? keys)
+		{
+			r.Checks.Clear();
+			try { r.Checks.AddRange(PvtChecks.Run(r, txn, catalog, keys)); }
+			catch (Exception ex) { r.Warnings.Add("Validation checks could not be completed: " + ex.Message); }
 		}
 
 		// ── Cardholder data: PAN, expiry, name ───────────────────────────
@@ -251,6 +300,7 @@ namespace TLV_Parser
 		{
 			public string Point = "", Value = "", Note = "";
 			public bool Ok;
+			public bool Warn;   // passed with a remark (for instance a name missing on the contactless interface)
 		}
 
 		private static void CardholderDataChecks(CardReadResult r)
@@ -262,6 +312,9 @@ namespace TLV_Parser
 			// PAN
 			string? pan = img.PanDigits;
 			string? t2 = img.Track2?.ToUpperInvariant();
+			bool clIface = r.Interface == "contactless" || r.GpoAc != null;
+			if (img.PanFromTrack2) checks.Add(new DataCheck { Point = "Card number source", Value = "track 2 (57)", Ok = clIface, Warn = clIface, Note = clIface ? "no 5A in the contactless records: the PAN is taken from track 2 equivalent data, as the contactless kernels allow" : "no 5A in the records: the PAN is only in track 2 (5A is mandatory over contact)" });
+			if (img.ExpiryFromTrack2) checks.Add(new DataCheck { Point = "Expiry source", Value = "track 2 (57)", Ok = clIface, Warn = clIface, Note = clIface ? "no 5F24 in the contactless records: the expiry is taken from track 2 (YYMM, last day of the month)" : "no 5F24 in the records: the expiry is only in track 2 (5F24 is mandatory over contact)" });
 			string? t2Pan = t2 != null && t2.IndexOf('D') is var sep && sep > 0 ? t2.Substring(0, sep) : null;
 			if (pan == null) checks.Add(new DataCheck { Point = "Card number (5A)", Value = "absent", Ok = false, Note = "no PAN in the records" });
 			else
@@ -310,7 +363,8 @@ namespace TLV_Parser
 
 			// Cardholder name
 			string? nameHex = img.First("5F20");
-			if (nameHex == null) checks.Add(new DataCheck { Point = "Cardholder name (5F20)", Value = "absent", Ok = false, Note = "no name in the records" });
+			bool contactless = r.Interface == "contactless";   // 5F20 is not mandatory over contactless: remarks, not failures
+			if (nameHex == null) checks.Add(new DataCheck { Point = "Cardholder name (5F20)", Value = "absent", Ok = contactless, Warn = contactless, Note = contactless ? "no name in the contactless records (not mandatory on this interface)" : "no name in the records" });
 			else
 			{
 				string name;
@@ -318,19 +372,22 @@ namespace TLV_Parser
 				bool ascii = name.Length > 0 && name.All(c => c >= 0x20 && c < 0x7F);
 				bool separator = name.Contains('/');
 				bool blank = name.Trim().Length == 0 || name.Trim('/', ' ').Length == 0;
+				bool good = ascii && separator && !blank;
 				checks.Add(new DataCheck
 				{
-					Point = "Cardholder name (5F20)", Value = name.TrimEnd(), Ok = ascii && separator && !blank,
-					Note = !ascii ? "not printable ASCII" : blank ? "empty" : !separator ? "NO SEPARATOR: expected SURNAME/FIRST NAME with \"/\"" : "surname/first-name separator present"
+					Point = "Cardholder name (5F20)", Value = name.TrimEnd(), Ok = good || contactless, Warn = !good && contactless,
+					Note = (!ascii ? "not printable ASCII" : blank ? "empty" : !separator ? "NO SEPARATOR: expected SURNAME/FIRST NAME with \"/\"" : "surname/first-name separator present") + (!good && contactless ? " (warning only: 5F20 is not mandatory on the contactless interface)" : "")
 				});
 			}
 
-			foreach (var c in checks) r.Trace.Add($"  {(c.Ok ? "OK  " : "FAIL")} {c.Point}: {c.Value} — {c.Note}");
+			foreach (var c in checks) r.Trace.Add($"  {(c.Ok ? (c.Warn ? "WARN" : "OK  ") : "FAIL")} {c.Point}: {c.Value} — {c.Note}");
 			r.DataChecks.AddRange(checks);
 			var failed = checks.Where(c => !c.Ok).ToList();
-			r.Stage("Cardholder data", failed.Count == 0 ? StageStatus.Pass : StageStatus.Fail,
-				failed.Count == 0 ? "PAN, expiry and cardholder name are well formed and consistent"
-					: string.Join("; ", failed.Select(c => $"{c.Point}: {c.Note}")), "CARDHOLDER DATA");
+			var remarks = checks.Where(c => c.Ok && c.Warn).ToList();
+			r.Stage("Cardholder data", failed.Count > 0 ? StageStatus.Fail : remarks.Count > 0 ? StageStatus.Warn : StageStatus.Pass,
+				failed.Count > 0 ? string.Join("; ", failed.Select(c => $"{c.Point}: {c.Note}"))
+					: remarks.Count > 0 ? string.Join("; ", remarks.Select(c => $"{c.Point}: {c.Note}"))
+					: "PAN, expiry and cardholder name are well formed and consistent", "CARDHOLDER DATA");
 		}
 
 		// ── Transaction log (Book 3 §10.3 / Book 4 §6.5) ─────────────────
@@ -408,6 +465,7 @@ namespace TLV_Parser
 				return;
 			}
 			r.Trace.Add($"CA public key RID {rid} index {index}: {ca.Bytes * 8}-bit, exponent {ca.ExponentHex}");
+			r.CaKeyUsed = ca;
 
 			var issuer = EmvCertificates.VerifyIssuerCert(ca, img.First("90")!, img.First("92") ?? "", img.First("9F32") ?? "03", img.PanDigits ?? "");
 			r.Trace.Add($"[Issuer certificate 90] {(issuer.Verified ? "VERIFIED" : "FAILED")}");
@@ -442,6 +500,18 @@ namespace TLV_Parser
 						var alt = EmvCertificates.VerifyIccCert(issuer.Key, cert9F46, img.First("9F48") ?? "", img.First("9F47") ?? "03", data, img.PanDigits ?? "");
 						if (alt.Verified) { icc = alt; r.Trace.Add($"[ICC certificate 9F46] signs {label}, not the AFL-flagged records as read"); break; }
 						tried.Add(label);
+					}
+					// A dual-interface card can carry one ICC certificate per interface
+					// in the records read; the first one found may belong to the other
+					// interface. Try every other 9F46 with its own 9F47 / 9F48.
+					foreach (var occ in img.Occurrences("9F46").Skip(1))
+					{
+						if (icc.Verified) break;
+						string rem = img.Tags.FirstOrDefault(t => t.Tag == "9F48" && t.Dgi == occ.Dgi)?.Value ?? img.First("9F48") ?? "";
+						string exp = img.Tags.FirstOrDefault(t => t.Tag == "9F47" && t.Dgi == occ.Dgi)?.Value ?? img.First("9F47") ?? "03";
+						var other = EmvCertificates.VerifyIccCert(issuer.Key, occ.Value, rem, exp, staticData, img.PanDigits ?? "");
+						if (!other.Verified) foreach (var (label, data) in CertificationEngine.StaticDataCandidates(img)) { other = EmvCertificates.VerifyIccCert(issuer.Key, occ.Value, rem, exp, data, img.PanDigits ?? ""); if (other.Verified) break; }
+						if (other.Verified) { icc = other; r.Trace.Add($"[ICC certificate 9F46] the first 9F46 is not this interface's certificate; the one in {(occ.Dgi.Length > 0 ? "DGI " + occ.Dgi : "a later record")} verifies"); }
 					}
 					if (!icc.Verified)
 					{
@@ -514,12 +584,35 @@ namespace TLV_Parser
 			{
 				var (resp, sw) = Send(card, r, $"READ RECORD PSE SFI {sfi} record {rec}", $"00B2{rec:X2}{(sfi << 3) | 4:X2}00");
 				if (sw != "9000") break;
+				r.PseRecordsRaw.Add(resp);
 				string body = Ber.Find(resp, "70") ?? resp;
 				foreach (var entry in Ber.All(body, "61")) AddEntry(entry, r);
 			}
 		}
 
 		// ── GPO ──────────────────────────────────────────────────────────
+		// One GENERATE AC (or EMV-mode GPO) response: format 1 (80) or the 77 template.
+		public sealed record AcResponse(string Cid, string Atc, string Ac, string Iad, string Sdad, string TlvsWithoutSdad);
+
+		public static AcResponse ParseAc(string resp, CardReadResult r)
+		{
+			if (resp.StartsWith("80", StringComparison.OrdinalIgnoreCase))
+			{
+				string body = Ber.Find(resp, "80") ?? "";
+				if (body.Length < 22) throw new CardReadException("GENERATE AC format 1 response is too short.", r);
+				return new AcResponse(body.Substring(0, 2), body.Substring(2, 4), body.Substring(6, 16), body.Substring(22), "", "");
+			}
+			if (resp.StartsWith("77", StringComparison.OrdinalIgnoreCase))
+			{
+				string body = Ber.Find(resp, "77") ?? "";
+				var sb = new StringBuilder();
+				foreach (var (tag, value) in Ber.Walk(body))
+					if (tag != "9F4B") sb.Append(Ber.Make(tag, value));
+				return new AcResponse(Ber.Find(body, "9F27") ?? "", Ber.Find(body, "9F36") ?? "", Ber.Find(body, "9F26") ?? "", Ber.Find(body, "9F10") ?? "", Ber.Find(body, "9F4B") ?? "", sb.ToString());
+			}
+			throw new CardReadException("GENERATE AC response is neither format 1 (80) nor format 2 (77).", r);
+		}
+
 		private static void ParseGpo(string resp, CardReadResult r)
 		{
 			if (resp.StartsWith("80", StringComparison.OrdinalIgnoreCase))
@@ -536,6 +629,13 @@ namespace TLV_Parser
 				r.Aip = Ber.Find(body, "82") ?? "";
 				r.Afl = Ber.Find(body, "94") ?? "";
 				r.GpoResponse = body;
+				// EMV-mode contactless (qVSDC and alike): the cryptogram, or the fDDA
+				// signature, comes back in the GPO itself and there is no GENERATE AC.
+				if (Ber.Find(body, "9F26") != null || Ber.Find(body, "9F4B") != null)
+				{
+					r.GpoAc = ParseAc(resp, r);
+					r.Trace.Add($"  EMV-mode contactless: the GPO response carries the cryptogram (CID {r.GpoAc.Cid}, ATC {r.GpoAc.Atc}{(r.GpoAc.Sdad.Length > 0 ? ", fDDA signature 9F4B" : ", AC " + r.GpoAc.Ac)})");
+				}
 			}
 			else throw new CardReadException($"GPO response starts with {resp.Substring(0, Math.Min(2, resp.Length))}, expected 80 or 77.", r);
 		}
@@ -655,6 +755,48 @@ namespace TLV_Parser
 			string body = HexUtil.Hex(resp, 0, resp.Length - 2);
 			r.Trace.Add($"< {(body.Length > 0 ? body + " " : "")}{sw}{(sw == "9000" ? "" : "  (" + SwText(sw) + ")")}");
 			return (body, sw);
+		}
+
+		// Which interface the card was read through. A dual-interface card answers
+		// the PPSE over contact as well, so the directory alone misleads: the
+		// operator's choice wins, then what the reader calls itself, then the directory.
+		public static string InterfaceOf(ReadInterface chosen, string readerName, bool viaPpse) => InterfaceOf(chosen, readerName, "", viaPpse);
+		public static string InterfaceOf(ReadInterface chosen, string readerName, string atr, bool viaPpse)
+		{
+			if (chosen == ReadInterface.Contact) return "contact";
+			if (chosen == ReadInterface.Contactless) return "contactless";
+			return ReaderHint(readerName) ?? AtrHint(atr) ?? (viaPpse ? "contactless" : "contact");
+		}
+
+		// PC/SC builds the ATR of a contactless card itself (PC/SC part 3): TS 3B,
+		// T0 8x (only TD1, x historical bytes), TD1 80, TD2 01, then the ATS
+		// historical bytes. A contact card presents its own ATR, which almost
+		// always carries TA1 or another structure. So that shape says contactless.
+		public static string? AtrHint(string atr)
+		{
+			if (atr.Length < 8) return null;
+			string a = atr.ToUpperInvariant();
+			if (a.StartsWith("3B8") && a.Substring(4, 4) == "8001") return "contactless";
+			return "contact";
+		}
+
+		public static string? ReaderHint(string readerName)
+		{
+			string n = " " + (readerName ?? "").ToLowerInvariant().Replace('_', ' ').Replace('-', ' ') + " ";
+			if (n.Contains("contactless") || n.Contains(" cl ") || n.Contains("picc") || n.Contains("nfc") || n.Contains(" rf ")) return "contactless";
+			if (n.Contains("contact") || n.Contains(" icc ") || n.Contains(" sam ")) return "contact";
+			return null;
+		}
+
+		// TTQ byte 1 bit 1 asks a qVSDC card to sign (fDDA). A terminal that goes
+		// online does not need it, and asking for it makes the card do extra
+		// work, so the bit is set only when offline data authentication is planned.
+		public static string TtqWithOda(string ttq, bool oda)
+		{
+			if (ttq.Length != 8 || !HexUtil.IsHex(ttq)) return ttq;
+			int b1 = Convert.ToInt32(ttq.Substring(0, 2), 16);
+			b1 = oda ? b1 | 0x01 : b1 & ~0x01;
+			return b1.ToString("X2") + ttq.Substring(2);
 		}
 
 		public static string SwText(string sw) => sw switch

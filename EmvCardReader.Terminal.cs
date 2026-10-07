@@ -51,12 +51,20 @@ namespace TLV_Parser
 			bool fail = false, warn = false;
 
 			// Mandatory data objects
-			var mandatory = new List<string> { "5A", "5F24", "8C", "8D", "82", "94" };
+			// CDOL1 / CDOL2 belong to GENERATE AC; an EMV-mode contactless card
+			// (qVSDC and alike) completes in the GPO and has no GENERATE AC, so
+			// they are not mandatory there.
+			bool genAc = r.GpoAc == null;
+			var mandatory = new List<string> { "5A", "5F24", "82", "94" };
+			if (genAc) mandatory.AddRange(new[] { "8C", "8D" });
 			bool oda = r.Aip.Length == 4 && (Convert.ToInt32(r.Aip.Substring(0, 2), 16) & 0x61) != 0;
 			if (oda) mandatory.AddRange(new[] { "8F", "90", "9F32" });
-			var missing = mandatory.Where(t => t is "82" or "94" ? (t == "82" ? r.Aip.Length == 0 : r.Afl.Length == 0) : img.First(t) == null).ToList();
+			bool contactlessIface = r.Interface == "contactless" || r.GpoAc != null;
+			var missing = mandatory.Where(t => t is "82" or "94" ? (t == "82" ? r.Aip.Length == 0 : r.Afl.Length == 0)
+				: t == "5A" ? img.PanDigits == null : t == "5F24" ? img.Expiry == null : img.First(t) == null).ToList();
+			if (contactlessIface && (img.PanFromTrack2 || img.ExpiryFromTrack2)) notes.Add("PAN / expiry taken from track 2 equivalent data (57): no 5A / 5F24 in the contactless records, which the contactless kernels allow");
 			if (missing.Count > 0) { SetTvr(r, 1, Tvr1IccDataMissing); fail = true; notes.Add($"Mandatory data missing: {string.Join(", ", missing)} → TVR ICC data missing"); }
-			else notes.Add("Mandatory data objects present (5A, 5F24, 8C, 8D, 82, 94" + (oda ? ", 8F, 90, 9F32" : "") + ")");
+			else notes.Add("Mandatory data objects present (5A, 5F24, 82, 94" + (genAc ? ", 8C, 8D" : "; no CDOLs needed: the transaction completes in the GPO") + (oda ? ", 8F, 90, 9F32" : "") + ")");
 
 			// Application version
 			string? cardVer = img.First("9F08");
@@ -322,6 +330,7 @@ namespace TLV_Parser
 			string ddol = img.First("9F49") ?? "9F3704";
 			string ddolData = FillDol(ddol, opt, r.Un, r, new Dictionary<string, string>());
 			var (resp, sw) = Send(card, r, "INTERNAL AUTHENTICATE", "00880000" + (ddolData.Length / 2).ToString("X2") + ddolData + "00");
+			r.InternalAuthRaw = resp;
 			if (sw != "9000") { SetTvr(r, 1, Tvr1DdaFailed); r.Stage("Dynamic data authentication", StageStatus.Fail, $"INTERNAL AUTHENTICATE refused with {sw} ({SwText(sw)})", "DYNAMIC DATA AUTHENTICATION"); return false; }
 			string sdad = resp.StartsWith("80", StringComparison.OrdinalIgnoreCase) ? Ber.Find(resp, "80") ?? "" : Ber.Find(Ber.Find(resp, "77") ?? "", "9F4B") ?? "";
 			var check = EmvCertificates.VerifyDda(r.IccKey, sdad, ddolData);

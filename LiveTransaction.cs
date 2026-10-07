@@ -1,5 +1,7 @@
 using System.Text;
 
+using AcResponse = TLV_Parser.EmvCardReader.AcResponse;
+
 namespace TLV_Parser
 {
 	public enum ArpcChoice { Auto, Method1, Method2 }
@@ -16,11 +18,25 @@ namespace TLV_Parser
 		public int MacBytes = 8;
 		public bool Cda = true;                  // request CDA when the AIP allows it and the ICC key was recovered
 		public string OfflinePin = "";           // typed for offline PIN CVM rules; empty = "PIN not entered"
+		public OdaChoice Oda = OdaChoice.Auto;   // which offline data authentication to run; Auto = whatever the AIP offers
+		public int? PreviousAtc;                 // ATC of the previous transaction on this card, to check it advanced
 		public FirstAcChoice FirstAc = FirstAcChoice.TerminalDecision;
 		public ScriptTiming ScriptTiming = ScriptTiming.AfterFinalAc;
+		public bool IssuerAuthentication = true;  // send the ARPC (EXTERNAL AUTHENTICATE or tag 91) before the second GENERATE AC
+		public bool SecondGenerateAc = true;      // false: stop after the first GENERATE AC and its validation
+		public MagstripeInput? Magstripe;         // stripe data typed by the operator for the magnetic-stripe test cases
+	}
+
+	// Track 1 and track 2 as read from the magnetic stripe, and where the
+	// CVV sits in the discretionary data (1-based), for the MagStripe checks.
+	public sealed class MagstripeInput
+	{
+		public string Track1 = "", Track2 = "";
+		public int? Track1Offset, Track2Offset;   // 1-based position of the 3-digit CVV in each track's discretionary data
 	}
 
 	public enum FirstAcChoice { TerminalDecision, Arqc, Tc, Aac, ArqcUnableToGoOnline }
+	public enum OdaChoice { Auto, DdaAndCda, DdaOnly, CdaOnly, None }
 	public enum ScriptTiming { AfterFinalAc, BeforeFinalAc }
 
 	public sealed class LiveTransactionResult
@@ -32,6 +48,7 @@ namespace TLV_Parser
 		public bool CdaRequested, CdaVerified1, CdaVerified2;
 		public bool ArqcVerified, IssuerAuthSent, TcVerified, ScriptSent, ScriptAccepted;
 		public bool Completed;                   // the flow ran to its natural end
+		public bool OdaOnly;                     // an offline-data-authentication run: certificates, DDA, CDA, nothing else
 	}
 
 	// A real transaction on a real card, the way a terminal and its issuer
@@ -44,24 +61,44 @@ namespace TLV_Parser
 	{
 		public static LiveTransactionResult Run(ICardTransport card, ReadOptions readOpt, LiveTransactionOptions keys, TagCatalog? catalog = null)
 		{
+			catalog ??= TagCatalog.Current;
+			readOpt.Ttq = EmvCardReader.TtqWithOda(readOpt.Ttq, keys.Oda != OdaChoice.None);   // fDDA only when ODA is planned
 			var result = new LiveTransactionResult();
+			try { return RunCore(card, readOpt, keys, catalog, result); }
+			finally { if (result.Read.Image != null) EmvCardReader.RunChecks(result.Read, result, catalog, keys); }
+		}
+
+		private static LiveTransactionResult RunCore(ICardTransport card, ReadOptions readOpt, LiveTransactionOptions keys, TagCatalog catalog, LiveTransactionResult result)
+		{
 			var r = EmvCardReader.Read(card, readOpt, catalog);
 			result.Read = r;
 			var img = r.Image ?? throw new CardReadException("The card data could not be built into an image; no transaction.", r);
 			string pan = img.PanDigits ?? throw new CardReadException("No PAN (5A) in the records; the issuer keys cannot be derived.", r);
 			string psn = img.Psn ?? "00";
+			if (keys.ImkAc.Length is not (32 or 48)) throw new CardReadException("IMK-AC must be 32 or 48 hex characters.", r);
+			string aip = img.Aip ?? r.Aip;
+
+			// EMV-mode contactless: the GPO already carried the cryptogram, so the
+			// transaction is complete as far as the card is concerned (no CDOL needed).
+			if (r.GpoAc != null) return CompleteContactless(r, result, readOpt, keys, img, aip, pan, psn);
+
 			string? cdol1 = img.First("8C");
 			if (cdol1 == null) throw new CardReadException("No CDOL1 (8C) in the records; GENERATE AC cannot be built.", r);
 			string cdol2 = img.First("8D") ?? "";
-			if (keys.ImkAc.Length is not (32 or 48)) throw new CardReadException("IMK-AC must be 32 or 48 hex characters.", r);
-			string aip = img.Aip ?? r.Aip;
 
 			// ── Offline data authentication choice ───────────────────────
 			bool aipCda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x01) != 0;
 			bool aipDda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x20) != 0;
-			bool cda = keys.Cda && aipCda && r.IccKey != null;
+			bool wantCda = keys.Cda && keys.Oda is OdaChoice.Auto or OdaChoice.DdaAndCda or OdaChoice.CdaOnly;
+			bool wantDda = keys.Oda is OdaChoice.Auto or OdaChoice.DdaAndCda or OdaChoice.DdaOnly;
+			bool cda = wantCda && aipCda && r.IccKey != null;
+			if (!wantCda && aipCda) r.Trace.Add("CDA not requested (offline data authentication choice).");
 			result.CdaRequested = cda;
-			if (!cda && aipDda) EmvCardReader.DynamicDataAuthentication(card, r, readOpt);
+			// DDA runs whenever the card offers it (INTERNAL AUTHENTICATE); CDA on
+			// top of it when the AIP allows and the ICC key is known.
+			if (wantDda && aipDda && r.IccKey != null) EmvCardReader.DynamicDataAuthentication(card, r, readOpt);
+			else if (wantDda && aipDda) r.Trace.Add("AIP offers DDA but the ICC key was not recovered (no CA key): INTERNAL AUTHENTICATE skipped.");
+			else if (aipDda) r.Trace.Add("DDA not requested (offline data authentication choice).");
 
 			// ── Cardholder verification, then the terminal's decision ────
 			var cvm = EmvCardReader.CardholderVerification(card, r, readOpt, keys.OfflinePin);
@@ -80,6 +117,7 @@ namespace TLV_Parser
 			int reqBits = requested switch { "TC" => 0x40, "AAC" => 0x00, _ => 0x80 };
 			int p1 = reqBits | (cda && requested != "AAC" ? 0x10 : 0);
 			var (resp1, sw1) = EmvCardReader.Send(card, r, $"GENERATE AC ({requested}{(cda && requested != "AAC" ? " + CDA" : "")})", $"80AE{p1:X2}00" + (data1.Length / 2).ToString("X2") + data1 + "00");
+			r.GenAcRaw = resp1; r.GenAcRequest = requested;
 			string stage1 = cda ? "FIRST GENERATE AC — CDA" : "FIRST GENERATE AC";
 			if (sw1 != "9000")
 			{
@@ -110,14 +148,27 @@ namespace TLV_Parser
 				: got == "AAC" ? $"card declined ({requested} requested, AAC returned)"
 				: $"card answered {got} to a {requested} request";
 			r.Trace.Add($"Card action analysis: {cardAction}");
+			// ATC: GET DATA ran after GPO, where most cards already incremented
+			// it, so the response ATC must equal that value, or be one more for
+			// cards that increment at GENERATE AC. Anything else is a fault.
+			// Across runs, the previous transaction's ATC must be lower.
 			string? atcBefore = r.Data.TryGetValue("9F36", out var atcB) ? atcB : null;
-			bool atcOk = atcBefore == null || (Convert.ToInt32(ac1.Atc, 16) == Convert.ToInt32(atcBefore, 16) + 1);
-			r.Trace.Add(atcBefore == null ? $"ATC {ac1.Atc} (no GET DATA value to compare with)" : $"ATC {atcBefore} before → {ac1.Atc} in the response: {(atcOk ? "incremented by one" : "NOT incremented by one")}");
+			int atcNow = Convert.ToInt32(ac1.Atc, 16);
+			bool atcOk = atcBefore == null || atcNow - Convert.ToInt32(atcBefore, 16) is 0 or 1;
+			string atcNote = atcBefore == null ? $"ATC {ac1.Atc} (no GET DATA value to compare with)"
+				: $"ATC {ac1.Atc} in the response, {atcBefore} from GET DATA after GPO: {(atcOk ? "consistent" : "INCONSISTENT")}";
+			if (keys.PreviousAtc is { } prev)
+			{
+				bool advanced = atcNow > prev;
+				atcOk &= advanced;
+				atcNote += $"; previous run ended at ATC {prev:X4}: {(advanced ? "advanced" : "NOT advanced")}";
+			}
+			r.Trace.Add(atcNote);
 			r.Stage("First GENERATE AC" + (cda ? " with CDA" : ""),
 				ac1.Sdad.Length > 0 && !result.CdaVerified1 ? StageStatus.Fail : !atcOk ? StageStatus.Fail : got == "AAC" ? StageStatus.Warn : StageStatus.Pass,
 				$"Requested {requested}, card returned {got} (CID {ac1.Cid}), ATC {ac1.Atc}, AC {ac1.Ac}" +
-				(ac1.Sdad.Length > 0 ? (result.CdaVerified1 ? "; CDA passed" : "; CDA FAILED") : "") +
-				(!atcOk ? "; ATC did not increment by one" : "") +
+				(ac1.Sdad.Length > 0 ? (result.CdaVerified1 ? "; CDA passed" : "; CDA FAILED") : "; no CDA") +
+				(!atcOk ? "; ATC problem: " + atcNote : "") +
 				(got != requested ? "; " + cardAction : ""), stage1);
 
 			// ── Application cryptogram validation ────────────────────────
@@ -168,6 +219,15 @@ namespace TLV_Parser
 				return result;
 			}
 
+			if (!keys.SecondGenerateAc)
+			{
+				result.Summary.Add("Stopped after the first GENERATE AC, as planned: no issuer authentication, no second GENERATE AC.");
+				r.Stage("Issuer authentication", StageStatus.NotRun, "Not requested in the transaction plan");
+				r.Stage("Second GENERATE AC", StageStatus.NotRun, "Not requested in the transaction plan");
+				result.Completed = true;
+				return result;
+			}
+
 			// ── Unable to go online: no issuer data, default action codes ─
 			if (keys.FirstAc == FirstAcChoice.ArqcUnableToGoOnline)
 			{
@@ -201,6 +261,15 @@ namespace TLV_Parser
 
 			// ── ARPC and issuer authentication ───────────────────────────
 			r.Section("ISSUER AUTHENTICATION");
+			var overrides = new Dictionary<string, string>(terminalData) { ["8A"] = HexUtil.Hex(Encoding.ASCII.GetBytes(keys.Arc)) };
+			if (!keys.IssuerAuthentication)
+			{
+				r.Trace.Add("Issuer authentication left out of this run as planned: no ARPC is computed or sent; the second GENERATE AC carries no tag 91.");
+				result.Summary.Add("No issuer authentication, as planned: the card will judge the second GENERATE AC without an ARPC (usually an AAC).");
+				r.Stage("Issuer authentication", StageStatus.NotRun, "Not requested in the transaction plan: no ARPC sent", "ISSUER AUTHENTICATION");
+			}
+			else
+			{
 			bool method2 = keys.Arpc switch { ArpcChoice.Method1 => false, ArpcChoice.Method2 => true, _ => m is EmvCrypto.AcMethod.VisaCvn18 or EmvCrypto.AcMethod.EmvCsk };
 			// Method 1 response code: EMV and Visa use the 2-character ASCII ARC
 			// ("00" → 3030); M/Chip uses a 2-byte binary ARPC response code
@@ -218,7 +287,6 @@ namespace TLV_Parser
 			result.Summary.Add($"ARPC method {(method2 ? "2 (CSU " + keys.Csu + ")" : "1 (" + (mchip ? "ARPC response code " + rcHex : "ARC " + keys.Arc) + ")")}: issuer authentication data {authData}");
 
 			bool aipExtAuth = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x04) != 0;
-			var overrides = new Dictionary<string, string>(terminalData) { ["8A"] = HexUtil.Hex(Encoding.ASCII.GetBytes(keys.Arc)) };
 			if (aipExtAuth)
 			{
 				var (_, swEa) = EmvCardReader.Send(card, r, "EXTERNAL AUTHENTICATE", "00820000" + (authData.Length / 2).ToString("X2") + authData);
@@ -237,6 +305,7 @@ namespace TLV_Parser
 				aipExtAuth ? (result.IssuerAuthSent ? $"EXTERNAL AUTHENTICATE accepted; ARPC method {(method2 ? "2" : "1")}" : "EXTERNAL AUTHENTICATE refused: the card rejected the ARPC")
 				: result.IssuerAuthSent ? $"ARPC method {(method2 ? "2" : "1")} passed in tag 91 with CDOL2; the card judges it on the second GENERATE AC"
 				: "No path for issuer authentication on this card", "ISSUER AUTHENTICATION");
+			}
 
 			// ── Script before the final GENERATE AC (tag 71) ─────────────
 			if (keys.Script != ScriptChoice.None && keys.ScriptTiming == ScriptTiming.BeforeFinalAc)
@@ -329,26 +398,224 @@ namespace TLV_Parser
 		}
 
 		// ── Pieces ───────────────────────────────────────────────────────
-		private sealed record AcResponse(string Cid, string Atc, string Ac, string Iad, string Sdad, string TlvsWithoutSdad);
-
-		private static AcResponse ParseAc(string resp, CardReadResult r)
+		// ── EMV-mode contactless (qVSDC and alike) ───────────────────────
+		// The card decided at GPO and answered with CID, ATC, AC (or an fDDA
+		// signature) and IAD. There is no GENERATE AC, no EXTERNAL
+		// AUTHENTICATE and no second AC: the issuer sees the ARQC online after
+		// the card has left the field. The host-side checks still apply.
+		private static LiveTransactionResult CompleteContactless(CardReadResult r, LiveTransactionResult result, ReadOptions readOpt, LiveTransactionOptions keys, CardImage img, string aip, string pan, string psn)
 		{
-			if (resp.StartsWith("80", StringComparison.OrdinalIgnoreCase))
+			var ac = r.GpoAc!;
+			r.Section("CONTACTLESS COMPLETION (GPO)");
+			r.Trace.Add("EMV-mode contactless: the GPO response is the first and only GENERATE AC.");
+
+			// Cardholder verification comes from the CTQ, not a CVM list.
+			string? ctq = img.First("9F6C");
+			string cvmText = ctq is { Length: 4 } ? "CTQ 9F6C " + ctq + ": " + string.Join(", ", CtqText(ctq)) : "no CTQ (9F6C) in the records";
+			r.Stage("Cardholder verification", StageStatus.Info, "Contactless: " + cvmText);
+			r.Stage("Terminal action analysis", StageStatus.Info, $"Contactless: the card decided at GPO ({CidName(ac.Cid)}); TVR {r.Tvr}");
+
+			// fDDA: the signature in 9F4B covers the terminal's dynamic data
+			// (UN, amount, currency) and the card's 9F69.
+			bool fdda = ac.Sdad.Length > 0;
+			string acHex = ac.Ac;
+			bool aipDdaCl = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x20) != 0;
+			if (fdda && !aipDdaCl)
 			{
-				string body = Ber.Find(resp, "80") ?? "";
-				if (body.Length < 22) throw new CardReadException("GENERATE AC format 1 response is too short.", r);
-				return new AcResponse(body.Substring(0, 2), body.Substring(2, 4), body.Substring(6, 16), body.Substring(22), "", "");
+				// EMV Contactless Book C-3 / VCPS: fDDA is performed only when the AIP
+				// says the card supports DDA (byte 1 bit 6) and the reader asked for ODA
+				// in the TTQ. A 9F4B returned by a card whose AIP has no DDA is ignored.
+				r.Trace.Add($"9F4B present but AIP {aip} does not offer DDA: fDDA is not applicable to this card and is not verified (EMV Contactless Book C-3, ODA rules).");
+				r.Stage("Dynamic data authentication (fDDA)", StageStatus.Info, $"Not applicable: AIP {aip} does not offer DDA, so the reader does not perform fDDA; the transaction is authorised online (the 9F4B the card returned is ignored).", "CONTACTLESS COMPLETION (GPO)");
 			}
-			if (resp.StartsWith("77", StringComparison.OrdinalIgnoreCase))
+			else if (fdda)
 			{
-				string body = Ber.Find(resp, "77") ?? "";
-				var sb = new StringBuilder();
-				foreach (var (tag, value) in Ber.Walk(body))
-					if (tag != "9F4B") sb.Append(Ber.Make(tag, value));
-				return new AcResponse(Ber.Find(body, "9F27") ?? "", Ber.Find(body, "9F36") ?? "", Ber.Find(body, "9F26") ?? "", Ber.Find(body, "9F10") ?? "", Ber.Find(body, "9F4B") ?? "", sb.ToString());
+				if (r.IccKey == null) { r.Trace.Add("fDDA signature present but the ICC key was not recovered (no CA key): not verified."); result.CdaRequested = false; }
+				else
+				{
+					var fd = VerifyFdda(r, img, readOpt, ac, out string keyNote);
+					result.CdaRequested = true; result.CdaVerified1 = fd.Verified;
+					r.Stage("Dynamic data authentication (fDDA)", fd.Verified ? StageStatus.Pass : StageStatus.Fail,
+						fd.Verified ? $"fDDA passed: signature recovered with {keyNote}, ICC dynamic number {fd.IccDynamicNumber}" : "fDDA FAILED: " + string.Join(" ", fd.Problems) + " " + keyNote, "CONTACTLESS COMPLETION (GPO)");
+				}
 			}
-			throw new CardReadException("GENERATE AC response is neither format 1 (80) nor format 2 (77).", r);
+			result.Cid1 = ac.Cid; result.Atc = ac.Atc; result.Arqc = acHex; result.Iad1 = ac.Iad;
+			result.Summary.Add($"GPO (contactless): CID {ac.Cid} ({CidName(ac.Cid)}), ATC {ac.Atc}, AC {acHex}, IAD {ac.Iad}");
+			DecodeIad(ac.Iad, img.SchemeName, r);
+			r.Stage("First GENERATE AC (in GPO)", acHex.Length == 16 ? (ac.Cid.StartsWith("0") ? StageStatus.Warn : StageStatus.Pass) : StageStatus.Fail,
+				acHex.Length == 16 ? $"Card returned {CidName(ac.Cid)} (CID {ac.Cid}) in the GPO response, ATC {ac.Atc}, AC {acHex}" : "No application cryptogram (9F26) in the GPO response", "CONTACTLESS COMPLETION (GPO)");
+
+			// Host-side cryptogram validation over the PDOL data.
+			r.Section("APPLICATION CRYPTOGRAM VALIDATION");
+			string mkAc;
+			try { mkAc = EmvCrypto.DeriveMasterKey(pan, psn, keys.ImkAc); }
+			catch (System.Security.Cryptography.CryptographicException ex) { throw new CardReadException("IMK-AC cannot be used: " + ex.Message, r); }
+			r.Trace.Add($"MK-AC from IMK-AC for PAN …{pan[^4..]} PSN {psn}: KCV {EmvCrypto.Kcv(mkAc)}");
+			string pdol = img.First("9F38") ?? "";
+			var primary = MethodFor(img.SchemeName, ac.Iad);
+			var match = acHex.Length == 16 ? Verify(primary, mkAc, ac, r.Un, new DolInput(pdol, r.PdolData), null, aip, r) : null;
+			result.ArqcVerified = match != null;
+			if (match != null)
+			{
+				result.Method = $"{EmvCrypto.MethodName(match.Value.Method)}, MAC over PDOL data + AIP + ATC + {match.Value.Tail}";
+				result.Summary.Add("Cryptogram verified: " + result.Method);
+				r.Stage("Cryptogram validation", StageStatus.Pass, $"{CidName(ac.Cid)} verified: {result.Method}", "APPLICATION CRYPTOGRAM VALIDATION");
+			}
+			else
+			{
+				result.Summary.Add("Cryptogram NOT verified with the typed IMK-AC under any method.");
+				r.Stage("Cryptogram validation", StageStatus.Fail, $"{CidName(ac.Cid)} {acHex} does not verify with the typed IMK-AC under any method", "APPLICATION CRYPTOGRAM VALIDATION");
+			}
+			r.Stage("Issuer authentication", StageStatus.NotRun, "Contactless EMV mode: the card has left the field; issuer authentication is not possible");
+			r.Stage("Second GENERATE AC", StageStatus.NotRun, "Contactless EMV mode: the GPO response completes the card's part");
+			if (ac.Cid.StartsWith("4")) { result.Tc = acHex; result.TcVerified = match != null; }
+			result.Completed = true;
+			return result;
 		}
+
+		private static IEnumerable<string> CtqText(string ctq)
+		{
+			int b1 = Convert.ToInt32(ctq.Substring(0, 2), 16), b2 = Convert.ToInt32(ctq.Substring(2, 2), 16);
+			if ((b1 & 0x80) != 0) yield return "online PIN required";
+			if ((b1 & 0x40) != 0) yield return "signature required";
+			if ((b1 & 0x20) != 0) yield return "go online if ODA fails and reader is online capable";
+			if ((b1 & 0x10) != 0) yield return "switch interface if ODA fails";
+			if ((b1 & 0x08) != 0) yield return "go online if application expired";
+			if ((b1 & 0x04) != 0) yield return "switch interface for cash";
+			if ((b1 & 0x02) != 0) yield return "switch interface for cashback";
+			if ((b2 & 0x80) != 0) yield return "consumer device CVM performed";
+			if ((b2 & 0x40) != 0) yield return "card supports issuer update processing at the POS";
+			if ((b1 & 0xFE) == 0 && (b2 & 0xC0) == 0) yield return "no CVM required";
+		}
+
+		// ── Offline data authentication on its own ───────────────────────
+		// Read the card, verify the certificates, run DDA (INTERNAL AUTHENTICATE)
+		// and CDA (one GENERATE AC with CDA, ARQC requested) — and stop there.
+		// No issuer keys are needed and no issuer authentication happens.
+		public static LiveTransactionResult RunOda(ICardTransport card, ReadOptions readOpt, TagCatalog? catalog = null)
+		{
+			catalog ??= TagCatalog.Current;
+			readOpt.Ttq = EmvCardReader.TtqWithOda(readOpt.Ttq, true);
+			var result = new LiveTransactionResult { OdaOnly = true };
+			try { return RunOdaCore(card, readOpt, catalog, result); }
+			finally { if (result.Read.Image != null) EmvCardReader.RunChecks(result.Read, result, catalog, null); }
+		}
+
+		private static LiveTransactionResult RunOdaCore(ICardTransport card, ReadOptions readOpt, TagCatalog catalog, LiveTransactionResult result)
+		{
+			var r = EmvCardReader.Read(card, readOpt, catalog);
+			result.Read = r;
+			var img = r.Image ?? throw new CardReadException("The card data could not be built into an image; no ODA run.", r);
+			string aip = img.Aip ?? r.Aip;
+			bool aipSda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x40) != 0;
+			bool aipDda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x20) != 0;
+			bool aipCda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x01) != 0;
+			r.Section("ODA PLAN");
+			r.Trace.Add($"AIP {aip}: SDA {(aipSda ? "yes" : "no")}, DDA {(aipDda ? "yes" : "no")}, CDA {(aipCda ? "yes" : "no")}; ICC key {(r.IccKey != null ? "recovered" : "not recovered")}");
+
+			if (r.GpoAc != null)
+			{
+				// Contactless EMV mode: only fDDA exists, and it already happened at GPO.
+				var ac = r.GpoAc;
+				bool aipDdaCl = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x20) != 0;
+				if (ac.Sdad.Length > 0 && !aipDdaCl)
+					r.Stage("Dynamic data authentication (fDDA)", StageStatus.Info, $"Not applicable: AIP {aip} does not offer DDA, so fDDA is not performed (EMV Contactless Book C-3); the 9F4B the card returned is ignored.", "ODA PLAN");
+				else if (ac.Sdad.Length > 0 && r.IccKey != null)
+				{
+					var fd = VerifyFdda(r, img, readOpt, ac, out string keyNote);
+					result.CdaRequested = true; result.CdaVerified1 = fd.Verified;
+					r.Stage("Dynamic data authentication (fDDA)", fd.Verified ? StageStatus.Pass : StageStatus.Fail, fd.Verified ? $"fDDA signature in the GPO response verified with {keyNote}" : "fDDA FAILED: " + string.Join(" ", fd.Problems) + " " + keyNote, "ODA PLAN");
+				}
+				else r.Stage("Dynamic data authentication (fDDA)", StageStatus.NotRun, ac.Sdad.Length == 0 ? "The GPO response carried no fDDA signature" : "ICC key not recovered");
+				result.Completed = true;
+				return result;
+			}
+
+			string noKey = NoIccKeyReason(r, img);
+			if (aipDda) { if (r.IccKey != null) EmvCardReader.DynamicDataAuthentication(card, r, readOpt); else r.Stage("Dynamic data authentication", StageStatus.Warn, "AIP offers DDA but the ICC key was not recovered: " + noKey); }
+			else r.Stage("Dynamic data authentication", StageStatus.NotRun, "AIP does not offer DDA (INTERNAL AUTHENTICATE not sent)");
+
+			if (!aipCda) { r.Stage("Combined DDA/AC (CDA)", StageStatus.NotRun, "AIP does not offer CDA"); result.Completed = true; return result; }
+			if (r.IccKey == null) { r.Stage("Combined DDA/AC (CDA)", StageStatus.Warn, "AIP offers CDA but the ICC key was not recovered: " + noKey); result.Completed = true; return result; }
+			string? cdol1 = img.First("8C");
+			if (cdol1 == null) { r.Stage("Combined DDA/AC (CDA)", StageStatus.Fail, "No CDOL1 (8C): GENERATE AC cannot be built"); result.Completed = true; return result; }
+
+			r.Section("CDA — GENERATE AC");
+			r.Trace.Add("One GENERATE AC with CDA, ARQC requested, only to obtain and verify the signed dynamic application data. The transaction is left there.");
+			var terminalData = new Dictionary<string, string> { ["95"] = r.Tvr, ["9F34"] = "3F0000" };
+			string data1 = EmvCardReader.FillDol(cdol1, readOpt, r.Un, r, terminalData);
+			var (resp, sw) = EmvCardReader.Send(card, r, "GENERATE AC (ARQC + CDA)", "80AE9000" + (data1.Length / 2).ToString("X2") + data1 + "00");
+			r.GenAcRaw = resp; r.GenAcRequest = "ARQC";
+			if (sw != "9000") { r.Stage("Combined DDA/AC (CDA)", StageStatus.Fail, $"GENERATE AC refused with {sw} ({EmvCardReader.SwText(sw)})", "CDA — GENERATE AC"); result.Completed = true; return result; }
+			var ac1 = EmvCardReader.ParseAc(resp, r);
+			result.Cid1 = ac1.Cid; result.Atc = ac1.Atc; result.Iad1 = ac1.Iad;
+			if (ac1.Sdad.Length == 0)
+			{
+				r.Stage("Combined DDA/AC (CDA)", StageStatus.Fail, $"The card answered without a signature (no 9F4B); CID {ac1.Cid}", "CDA — GENERATE AC");
+				result.Completed = true; return result;
+			}
+			string hashCode = EmvCertificates.TransactionDataHashCode(r.PdolData, data1, ac1.TlvsWithoutSdad);
+			var sd = EmvCertificates.VerifySdad(r.IccKey, ac1.Sdad, r.Un, hashCode);
+			r.Trace.Add($"[Signed dynamic application data 9F4B] {(sd.Verified ? "VERIFIED" : "FAILED")}");
+			r.Trace.AddRange(sd.Lines.Select(l => "  " + l)); r.Trace.AddRange(sd.Problems.Select(p => "  ! " + p));
+			result.CdaRequested = true; result.CdaVerified1 = sd.Verified; result.Arqc = sd.Ac;
+			r.Stage("Combined DDA/AC (CDA)", sd.Verified ? StageStatus.Pass : StageStatus.Fail,
+				sd.Verified ? $"CDA passed: SDAD recovered with the ICC key, hash and transaction data hash code match; CID {sd.Cid}, AC {sd.Ac}" : "CDA FAILED: " + string.Join(" ", sd.Problems), "CDA — GENERATE AC");
+			result.Completed = true;
+			return result;
+		}
+
+		// Why offline data authentication left no ICC public key: the message the
+		// ODA stage has to show, so the operator knows whether to add a CA key or
+		// to look at the certificates.
+		private static string NoIccKeyReason(CardReadResult r, CardImage img)
+		{
+			string rid = r.Aid.Length >= 10 ? r.Aid.Substring(0, 10) : r.Aid;
+			if (img.First("8F") == null || img.First("90") == null) return "the card has no CA index (8F) / issuer certificate (90)";
+			if (r.CaKeyUsed == null) return $"CA key RID {rid} index {img.First("8F")} is not in the CA dictionary (add it under CA keys)";
+			if (img.First("9F46") == null) return "the card has no ICC certificate (9F46)";
+			var oda = r.Stages.FirstOrDefault(s => s.Name == "Offline data authentication");
+			return oda != null ? "certificate chain failed (" + oda.Summary + ")" : "certificate chain failed";
+		}
+
+		// fDDA (Visa qVSDC and alike): the signature in the GPO response covers
+		// the terminal's UN, amount and currency and the card's 9F69. A dual
+		// interface card may carry one ICC certificate per interface; when the
+		// key the read recovered first does not open the signature, every other
+		// ICC certificate on the card is tried and the one that works is named.
+		private static EmvCertificates.SdadCheck VerifyFdda(CardReadResult r, CardImage img, ReadOptions readOpt, AcResponse ac, out string keyNote)
+		{
+			string card9F69 = Ber.Find(r.GpoResponse, "9F69") ?? img.First("9F69") ?? "";
+			string dyn = r.Un + readOpt.Amount + readOpt.Currency + card9F69;
+			var fd = EmvCertificates.VerifyDda(r.IccKey!, ac.Sdad, dyn);
+			keyNote = $"the ICC key from the first 9F46 ({r.IccKey!.Bytes * 8}-bit)";
+			if (!fd.Verified && r.IssuerKey != null)
+			{
+				foreach (var occ in img.Occurrences("9F46").Skip(1))
+				{
+					string rem = img.Tags.FirstOrDefault(t => t.Tag == "9F48" && t.Dgi == occ.Dgi)?.Value ?? img.First("9F48") ?? "";
+					string exp = img.Tags.FirstOrDefault(t => t.Tag == "9F47" && t.Dgi == occ.Dgi)?.Value ?? img.First("9F47") ?? "03";
+					var cert = EmvCertificates.VerifyIccCert(r.IssuerKey, occ.Value, rem, exp, "", img.PanDigits ?? "");
+					if (cert.Key == null || cert.Key.ModulusHex == r.IccKey.ModulusHex) continue;
+					var alt = EmvCertificates.VerifyDda(cert.Key, ac.Sdad, dyn);
+					if (alt.Lines.Any(l => l.Contains("header 6A")))
+					{
+						r.Trace.Add($"  The first ICC key does not open the fDDA signature; the ICC certificate in {(occ.Dgi.Length > 0 ? "DGI " + occ.Dgi : "another record")} does.");
+						fd = alt; keyNote = $"the ICC key of the second 9F46 ({cert.Key.Bytes * 8}-bit, {(occ.Dgi.Length > 0 ? "DGI " + occ.Dgi : "another record")}: the contactless key)";
+						break;
+					}
+				}
+			}
+			if (!fd.Verified && fd.Problems.Any(p => p.StartsWith("Not signed")))
+				keyNote += "; the recovered block is not a signature, so the card signed with a key other than the one certified in the records read (or the 9F4B is not an fDDA signature)";
+			r.Trace.Add($"[fDDA signature 9F4B] {(fd.Verified ? "VERIFIED" : "FAILED")} over UN {r.Un} || amount {readOpt.Amount} || currency {readOpt.Currency} || 9F69 {(card9F69.Length > 0 ? card9F69 : "(absent)")} with {keyNote}");
+			r.Trace.AddRange(fd.Lines.Select(l => "  " + l));
+			r.Trace.AddRange(fd.Problems.Select(p => "  ! " + p));
+			return fd;
+		}
+
+		// The GENERATE AC response parser lives with the reader so the GPO path can share it.
+		private static AcResponse ParseAc(string resp, CardReadResult r) => EmvCardReader.ParseAc(resp, r);
 
 		private static void DecodeIad(string iad, string scheme, CardReadResult r)
 		{

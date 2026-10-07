@@ -35,10 +35,51 @@ namespace TLV_Parser
 			var card = new Panel { Dock = DockStyle.Fill, BackColor = CardBg, Margin = new Padding(0) };
 			card.Paint += (s, e) =>
 			{
+				// Border, a soft shadow line along the bottom and right, and a
+				// primary accent along the top so every card reads as one surface.
 				using var pen = new Pen(BorderSubtle, 1);
 				e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+				using var shadow = new Pen(Color.FromArgb(214, 220, 229), 1);
+				e.Graphics.DrawLine(shadow, 1, card.Height - 1, card.Width - 1, card.Height - 1);
+				e.Graphics.DrawLine(shadow, card.Width - 1, 1, card.Width - 1, card.Height - 1);
+				using var accent = new SolidBrush(Primary);
+				e.Graphics.FillRectangle(accent, 1, 1, card.Width - 2, 3);
 			};
 			return card;
+		}
+
+		// Tabs drawn by us: text centred, the selected tab filled with the
+		// primary colour in white text, the others white with a light border
+		// and a hover tint, and a primary underline beneath the strip.
+		public static void StyleTabs(TabControl tabs)
+		{
+			int hover = -1;
+			tabs.MouseMove += (s, e) =>
+			{
+				int h = -1;
+				for (int i = 0; i < tabs.TabCount; i++) if (tabs.GetTabRect(i).Contains(e.Location)) h = i;
+				if (h != hover) { hover = h; tabs.Invalidate(); }
+			};
+			tabs.MouseLeave += (s, e) => { hover = -1; tabs.Invalidate(); };
+			tabs.DrawItem += (s, e) =>
+			{
+				var g = e.Graphics;
+				g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+				var rect = e.Bounds;
+				bool selected = e.Index == tabs.SelectedIndex;
+				bool hot = e.Index == hover && !selected;
+				var fill = selected ? Primary : hot ? Color.FromArgb(232, 240, 250) : Color.White;
+				var text = selected ? Color.White : Primary;
+				using (var b = new SolidBrush(fill)) g.FillRectangle(b, rect);
+				using (var p = new Pen(selected ? Primary : BorderSubtle, 1)) g.DrawRectangle(p, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+				if (selected)
+					using (var b = new SolidBrush(PrimaryPress)) g.FillRectangle(b, rect.X, rect.Bottom - 3, rect.Width, 3);
+				TextRenderer.DrawText(g, tabs.TabPages[e.Index].Text.Trim(), tabs.Font, rect, text,
+					TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+			};
+			// Paint over the control's own grey background around the strip.
+			tabs.Paint += (s, e) => { };
+			tabs.SelectedIndexChanged += (s, e) => tabs.Invalidate();
 		}
 
 		// Read-only output area: caption above a bordered monospace box.
@@ -587,6 +628,52 @@ namespace TLV_Parser
 		}
 
 		// ── Buttons ──────────────────────────────────────────────────────
+		// Rounded-corner path and region, shared by buttons, pills and cards.
+		public static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle r, int radius)
+		{
+			var path = new System.Drawing.Drawing2D.GraphicsPath();
+			int d = radius * 2;
+			path.AddArc(r.X, r.Y, d, d, 180, 90);
+			path.AddArc(r.Right - d - 1, r.Y, d, d, 270, 90);
+			path.AddArc(r.Right - d - 1, r.Bottom - d - 1, d, d, 0, 90);
+			path.AddArc(r.X, r.Bottom - d - 1, d, d, 90, 90);
+			path.CloseFigure();
+			return path;
+		}
+
+		// A flat button painted by us: anti-aliased rounded corners, hover and
+		// pressed shades, a border for ghost buttons. Region clipping is not used:
+		// it left jagged edges.
+		private static Color EffectiveBack(Control c)
+		{
+			for (var p = c.Parent; p != null; p = p.Parent) if (p.BackColor.A == 255) return p.BackColor;
+			return CardBg;
+		}
+
+		private static void PaintRounded(Button btn, Color fill, Color hoverFill, Color pressFill, Color text, Color? border, Color? hoverBorder)
+		{
+			bool hover = false, down = false;
+			btn.MouseEnter += (s, e) => { hover = true; btn.Invalidate(); };
+			btn.MouseLeave += (s, e) => { hover = false; down = false; btn.Invalidate(); };
+			btn.MouseDown += (s, e) => { down = true; btn.Invalidate(); };
+			btn.MouseUp += (s, e) => { down = false; btn.Invalidate(); };
+			btn.EnabledChanged += (s, e) => btn.Invalidate();
+			btn.Paint += (s, e) =>
+			{
+				var g = e.Graphics;
+				g.Clear(EffectiveBack(btn));
+				g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+				g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+				var rect = new Rectangle(0, 0, btn.Width - 1, btn.Height - 1);
+				using var path = Rounded(rect, 7);
+				Color f = !btn.Enabled ? DisabledBg : down ? pressFill : hover ? hoverFill : fill;
+				using (var b = new SolidBrush(f)) g.FillPath(b, path);
+				if (border != null) using (var p = new Pen(!btn.Enabled ? BorderSubtle : hover && hoverBorder != null ? hoverBorder.Value : border.Value, 1)) g.DrawPath(p, path);
+				TextRenderer.DrawText(g, btn.Text, btn.Font, btn.ClientRectangle, btn.Enabled ? text : TextSecondary,
+					TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+			};
+		}
+
 		public static Button PrimaryButton(string text, int width)
 		{
 			var btn = new Button
@@ -606,6 +693,7 @@ namespace TLV_Parser
 			btn.FlatAppearance.BorderSize = 0;
 			btn.FlatAppearance.MouseOverBackColor = PrimaryHover;
 			btn.FlatAppearance.MouseDownBackColor = PrimaryPress;
+			PaintRounded(btn, Primary, PrimaryHover, PrimaryPress, Color.White, null, null);
 			return btn;
 		}
 
@@ -632,6 +720,7 @@ namespace TLV_Parser
 			btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(232, 238, 246);
 			btn.MouseEnter += (s, e) => btn.FlatAppearance.BorderColor = c;
 			btn.MouseLeave += (s, e) => btn.FlatAppearance.BorderColor = BorderInput;
+			PaintRounded(btn, Color.White, Color.FromArgb(245, 248, 252), Color.FromArgb(232, 238, 246), c, BorderInput, c);
 			return btn;
 		}
 

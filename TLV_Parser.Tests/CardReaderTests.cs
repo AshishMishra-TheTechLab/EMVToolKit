@@ -80,7 +80,7 @@ public class CardReaderTests
 
 		// The PDOL was filled: TTQ (4) + amount (6) + UN (4) = 14 bytes behind an 83 template
 		string gpo = card.Received.Single(a => a.StartsWith("80A80000"));
-		Assert.Equal("80A80000" + "10" + "830E" + "B6004000" + "000000000100" + "11223344" + "00", gpo);
+		Assert.Equal("80A80000" + "10" + "830E" + "B6004000" + "000000000100" + "11223344" + "00", gpo);   // no ODA bit on a plain read
 	}
 
 	[Fact]
@@ -255,10 +255,10 @@ public class CardholderDataCheckTests
 	}
 
 	private static List<EmvCardReader.DataCheck> Checks(string record)
-		=> EmvCardReader.Read(new Card { Record = record }, new ReadOptions { GetData = false }).DataChecks;
+		=> EmvCardReader.Read(new Card { Record = record }, new ReadOptions { GetData = false, Interface = ReadInterface.Contact }).DataChecks;
 
 	private static StageResult Stage(string record)
-		=> EmvCardReader.Read(new Card { Record = record }, new ReadOptions { GetData = false }).Stages.Single(s => s.Name == "Cardholder data");
+		=> EmvCardReader.Read(new Card { Record = record }, new ReadOptions { GetData = false, Interface = ReadInterface.Contact }).Stages.Single(s => s.Name == "Cardholder data");   // the contact rules: over contactless the name is optional
 
 	[Fact]
 	public void Well_formed_PAN_expiry_and_name_pass()

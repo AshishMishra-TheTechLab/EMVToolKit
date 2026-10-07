@@ -55,7 +55,7 @@ public class CdaAndLogTests
 		public CdaCard()
 		{
 			(CaMod, CaPriv) = Key(1024); (IpkMod, IpkPriv) = Key(1024); (IccMod, IccPriv) = Key(896);
-			Rec0104 = T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82");
+			Rec0104 = T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8C", Cdol1) + T("8D", Cdol2) + T("8E", "00000000000000001F00") + T("9F4A", "82");
 			Cert90 = EmvCertificates.BuildIssuerCert(CaMod, CaPriv, "47613400", "1230", "00001F", IpkMod, "03", out Rem92);
 			Cert9F46 = EmvCertificates.BuildIccCert(IpkMod, IpkPriv, Pan, "1230", "00001F", IccMod, "03", Rec0104 + Aip, out Rem9F48);
 		}
@@ -126,6 +126,8 @@ public class CdaAndLogTests
 		var card = new CdaCard();
 		return LiveTransaction.Run(card, Opts(card), new LiveTransactionOptions { ImkAc = imk, Arpc = ArpcChoice.Method2 });
 	}
+
+	internal static CardReadResult ReadOnlyCard() { var card = new CdaCard(); return EmvCardReader.Read(card, Opts(card)); }
 
 	private static ReadOptions Opts(CdaCard c) => new() { Interface = ReadInterface.Contact, Un = "264A4E88", CaLookup = (rid, idx) => rid == "A000000003" && idx == "04" ? c.CaKey : null };
 
@@ -277,4 +279,6 @@ internal sealed class CdaAndLogTestsAccess
 {
 	public LiveTransactionResult FullTransaction() => CdaAndLogTests.RunFull("0123456789ABCDEFFEDCBA9876543210");
 	public LiveTransactionResult WrongImk() => CdaAndLogTests.RunFull("A1B2C3D4E5F60718293A4B5C6D7E8F91");
+	public const string Imk = "0123456789ABCDEFFEDCBA9876543210";
+	public static CardReadResult ReadOnly() => CdaAndLogTests.ReadOnlyCard();
 }

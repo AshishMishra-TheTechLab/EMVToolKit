@@ -41,9 +41,27 @@ namespace TLV_Parser
 		public bool Has(string tag) => Tags.Any(t => t.Tag.Equals(tag, StringComparison.OrdinalIgnoreCase));
 
 		public string? Aid => First("4F") ?? First("84");
-		public string? Pan => First("5A");
+		// Contactless profiles (Visa qVSDC / MSD among them) often carry the PAN
+		// and expiry only inside track 2 equivalent data (57); the terminal is
+		// allowed to take them from there. 5A / 5F24 win when present.
+		public string? Pan => First("5A") ?? Track2Pan;
 		public string? PanDigits => Pan?.TrimEnd('F', 'f');
-		public string? Expiry => First("5F24");
+		public bool PanFromTrack2 => First("5A") == null && Track2Pan != null;
+		public string? Track2Pan { get { string? t = Track2?.ToUpperInvariant(); int d = t?.IndexOf('D') ?? -1; return d > 0 ? t!.Substring(0, d) : null; } }
+		public string? Expiry => First("5F24") ?? Track2Expiry;
+		public bool ExpiryFromTrack2 => First("5F24") == null && Track2Expiry != null;
+		// YYMM from track 2 as YYMMDD with the last day of the month, as a terminal applies it.
+		public string? Track2Expiry
+		{
+			get
+			{
+				string? t = Track2?.ToUpperInvariant(); int d = t?.IndexOf('D') ?? -1;
+				if (t == null || d < 0 || t.Length < d + 5) return null;
+				string yymm = t.Substring(d + 1, 4);
+				if (!yymm.All(char.IsDigit) || int.Parse(yymm.Substring(2)) is < 1 or > 12) return null;
+				return yymm + DateTime.DaysInMonth(2000 + int.Parse(yymm.Substring(0, 2)), int.Parse(yymm.Substring(2))).ToString("00");
+			}
+		}
 		public string? Effective => First("5F25");
 		public string? Psn => First("5F34");
 		public string? Track2 => First("57");
