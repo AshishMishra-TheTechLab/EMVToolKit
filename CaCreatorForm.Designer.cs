@@ -39,6 +39,10 @@ namespace TLV_Parser
 		private RichTextBox txtOutput;
 		private Label lblScheme, lblLength, lblCaIndex, lblRid, lblExpiry, lblServiceId;
 		private LinkLabel lblSavedPath;
+		private TextBox txtCaFilePath;
+		private Button btnBrowseCa;
+		private Label lblCaFile;
+		private ToolTip pathTips;
 
 		private void InitializeComponent()
 		{
@@ -78,126 +82,65 @@ namespace TLV_Parser
 		}
 
 		// ── LEFT: form card ─────────────────────────────────────────────
+		// Stacked layout (label above field) built from the shared UiKit, so
+		// this tab matches IPK Signing. Short values sit two to a row.
 		private Control BuildFormCard()
 		{
 			var card = MakeCard();
+			var stack = UiKit.FormStack(card);
 
-			var layout = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 2,
-				RowCount = 10,
-				BackColor = Color.Transparent,
-				Padding = new Padding(22, 18, 22, 18)
-			};
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
-			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			for (int i = 0; i < 6; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));   // spacer
-			layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // buttons (grows when wrapped)
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));   // saved-path label
-			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // filler
+			UiKit.AddHeader(stack, "CA KEY CREATION",
+				"Generate a CA key pair, or browse an existing CA file.");
 
-			var title = new Label
-			{
-				Text = "CA KEY CREATION",
-				Dock = DockStyle.Top,
-				Height = 22,
-				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-				ForeColor = LabelCaption,
-				TextAlign = ContentAlignment.MiddleLeft
-			};
+			// Existing CA record: parsing it fills the fields below and prints
+			// the full breakdown (with signature check) in the output pane.
+			pathTips ??= new ToolTip();
+			txtCaFilePath = UiKit.PathField("Browse a CA file (.Vxx, .Cxx, .sep)…", pathTips);
+			btnBrowseCa   = UiKit.BrowseButton();
+			lblCaFile     = UiKit.FieldLabel("Existing CA file");
+			UiKit.AddRow(stack, UiKit.FieldBlock(lblCaFile, UiKit.PickerRow(txtCaFilePath, btnBrowseCa), null));
 
-			// Scheme (dropdown). Standard (not Flat) renders selected text reliably.
-			cboScheme = new ComboBox
-			{
-				DropDownStyle = ComboBoxStyle.DropDownList,
-				Font = new Font("Segoe UI", 10f),
-				FlatStyle = FlatStyle.Standard,
-				Dock = DockStyle.Fill,
-				Margin = new Padding(0, 3, 0, 3)
-			};
 			// Items populated at runtime from schemes.json (see CaCreatorForm ctor).
+			cboScheme = UiKit.Dropdown();
 
-			txtLength    = MakeField("e.g. 1984",                        maxLength: 4);
-			txtCaIndex   = MakeField("2 hex chars, e.g. AA",             maxLength: 2);
-			txtRid       = MakeField("A + 9 hex chars",                   maxLength: 10);
-			txtExpiry    = MakeField("MMYY, e.g. 1234",                   maxLength: 4);
-			txtServiceId = MakeField("4–8 hex chars (auto-padded to 8)", maxLength: 8);
+			txtLength    = UiKit.Field("e.g. 1984", maxLength: 4);
+			txtCaIndex   = UiKit.Field("e.g. AA",   maxLength: 2);
+			txtRid       = UiKit.Field("A + 9 hex", maxLength: 10);
+			txtExpiry    = UiKit.Field("MMYY",      maxLength: 4);
+			txtServiceId = UiKit.Field("4 to 8 hex", maxLength: 8);
 
-			lblScheme    = MakeLabel("Scheme");
-			lblLength    = MakeLabel("Length");
-			lblCaIndex   = MakeLabel("CA Index");
-			lblRid       = MakeLabel("RID");
-			lblExpiry    = MakeLabel("Expiry");
-			lblServiceId = MakeLabel("Service ID");
+			lblScheme    = UiKit.FieldLabel("Scheme");
+			lblLength    = UiKit.FieldLabel("Key length");
+			lblCaIndex   = UiKit.FieldLabel("CA index");
+			lblRid       = UiKit.FieldLabel("RID");
+			lblExpiry    = UiKit.FieldLabel("Expiry");
+			lblServiceId = UiKit.FieldLabel("Service identifier");
 
-			// Row arrangement
-			int r = 0;
-			layout.Controls.Add(lblScheme,    0, r); layout.Controls.Add(WrapInput(cboScheme),    1, r++);
-			layout.Controls.Add(lblLength,    0, r); layout.Controls.Add(WrapInput(txtLength),    1, r++);
-			layout.Controls.Add(lblCaIndex,   0, r); layout.Controls.Add(WrapInput(txtCaIndex),   1, r++);
-			layout.Controls.Add(lblRid,       0, r); layout.Controls.Add(WrapInput(txtRid),       1, r++);
-			layout.Controls.Add(lblExpiry,    0, r); layout.Controls.Add(WrapInput(txtExpiry),    1, r++);
-			layout.Controls.Add(lblServiceId, 0, r); layout.Controls.Add(WrapInput(txtServiceId), 1, r++);
+			// Three rows of two keeps the whole form visible at the minimum
+			// window height. Related values sit together: the RID follows from
+			// the scheme, and the service identifier applies only to some schemes.
+			UiKit.AddRow(stack, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblScheme, UiKit.ComboShell(cboScheme), "Sets the RID and record format."),
+				UiKit.FieldBlock(lblRid, UiKit.InputShell(txtRid), "Filled from the scheme.")));
+			UiKit.AddRow(stack, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblLength, UiKit.InputShell(txtLength), "Bits, divisible by 16."),
+				UiKit.FieldBlock(lblCaIndex, UiKit.InputShell(txtCaIndex), "2 hex characters.")));
+			UiKit.AddRow(stack, UiKit.TwoColumns(
+				UiKit.FieldBlock(lblExpiry, UiKit.InputShell(txtExpiry), "Month and year, MMYY."),
+				UiKit.FieldBlock(lblServiceId, UiKit.InputShell(txtServiceId), "Not used for MasterCard or Himyan.")));
 
-			// Spacer row
-			var spacer = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-			layout.Controls.Add(spacer, 0, r); layout.SetColumnSpan(spacer, 2); r++;
+			UiKit.AddRow(stack, UiKit.Divider());
 
-			// Buttons row
-			var buttonRow = new FlowLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				FlowDirection = FlowDirection.LeftToRight,
-				WrapContents = true,
-				AutoSize = true,
-				AutoSizeMode = AutoSizeMode.GrowAndShrink,
-				BackColor = Color.Transparent,
-				Padding = new Padding(0, 4, 0, 4)
-			};
-			btnGenerate = PrimaryButton("Generate CA", 150);
-			btnSave     = GhostButton("Save Record…", 130);
-			btnClear    = GhostButton("Clear", 90);
-			buttonRow.Controls.Add(btnGenerate);
-			buttonRow.Controls.Add(btnSave);
-			buttonRow.Controls.Add(btnClear);
-			layout.Controls.Add(buttonRow, 0, r); layout.SetColumnSpan(buttonRow, 2); r++;
+			btnGenerate = UiKit.PrimaryButton("Generate CA", 140);
+			btnSave     = UiKit.GhostButton("Save Record…", 130);
+			btnClear    = UiKit.GhostButton("Clear", 90, UiKit.Danger);
+			// Fixed proportions so the three actions stay on one line.
+			UiKit.AddRow(stack, UiKit.ButtonGrid((btnGenerate, 40f), (btnSave, 37f), (btnClear, 23f)));
 
 			// Saved-path label (clickable — opens the folder in Explorer)
-			lblSavedPath = new LinkLabel
-			{
-				Text = "",
-				Dock = DockStyle.Fill,
-				Font = new Font("Segoe UI", 9f),
-				LinkColor = Primary,
-				ActiveLinkColor = PrimaryPress,
-				VisitedLinkColor = Primary,
-				LinkBehavior = LinkBehavior.HoverUnderline,
-				TextAlign = ContentAlignment.MiddleLeft,
-				AutoEllipsis = true,
-				BackColor = Color.Transparent,
-				Padding = new Padding(2, 0, 2, 0)
-			};
-			layout.Controls.Add(lblSavedPath, 0, r); layout.SetColumnSpan(lblSavedPath, 2); r++;
+			lblSavedPath = UiKit.SavedPathLink();
+			UiKit.AddRow(stack, lblSavedPath);
 
-			// Title label stacked above the form
-			var wrap = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 1,
-				RowCount = 2,
-				BackColor = Color.Transparent,
-				Padding = new Padding(0)
-			};
-			wrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-			wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-			var titleWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(22, 14, 22, 0) };
-			titleWrap.Controls.Add(title);
-			wrap.Controls.Add(titleWrap, 0, 0);
-			wrap.Controls.Add(layout, 0, 1);
-
-			card.Controls.Add(wrap);
 			return card;
 		}
 
@@ -219,7 +162,7 @@ namespace TLV_Parser
 
 			var caption = new Label
 			{
-				Text = "GENERATED CA KEY",
+				Text = "CA KEY DETAILS",
 				Dock = DockStyle.Fill,
 				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
 				ForeColor = LabelCaption,

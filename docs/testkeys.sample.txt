@@ -1,0 +1,28 @@
+# Reference values for the Certification tab. Keys are typed straight into the
+# tab's fields (IMK-AC, IMK-SMI, IMK-SMC, CVK, CVN, CA modulus + exponent);
+# this file documents the same values and is the format TestKeys.Load reads
+# in the test suite. Hex. SYNTHETIC TEST KEYS ONLY — never production keys.
+
+# Issuer master keys (16 or 24 bytes). SMI and SMC default to IMK_AC when omitted.
+IMK_AC  = 0123456789ABCDEFFEDCBA9876543210
+IMK_SMI = 0123456789ABCDEFFEDCBA9876543210
+IMK_SMC = 0123456789ABCDEFFEDCBA9876543210
+
+# Card verification key for the track 2 iCVV check (K-04). This is the Visa TEST CVK.
+CVK = B3D338CE5BB3DA89B3A27664E9EA9494
+
+# 1-based position of the CVC / iCVV inside the track 2 discretionary data (after
+# the service code). Visa profiles with PVKI(1) + PVV(4) first put it at 6. Leave
+# out to let K-04 search the discretionary data and report where it found it.
+CVC_OFFSET = 6
+
+# Cryptogram method for the reference ARQC (K-02):
+#   10    Visa CVN 10   (UDK used directly, zero padding)
+#   18    Visa CVN 18   (EMV common session key, ATC diversified)
+#   CSK   EMV Book 2 common session key (default)
+#   MCHIP session key diversified with ATC and unpredictable number
+CVN = 18
+
+# Reference transaction values (optional). Fixed so runs are comparable.
+ATC = 0001
+UN  = 12345678

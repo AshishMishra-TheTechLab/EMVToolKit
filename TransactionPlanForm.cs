@@ -1,0 +1,209 @@
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace TLV_Parser
+{
+	// What the operator wants Run Transaction to do. Everything the dropdowns
+	// configure can be switched off here for one run, and the magnetic-stripe
+	// test cases can be switched on with the stripe data typed in.
+	public sealed class TransactionPlan
+	{
+		public bool Oda = true, OfflinePin = true, Transaction = true, IssuerAuthentication = true, SecondGenerateAc = true, Script = true, Magstripe;
+		public string Pin = "";                  // PIN typed in the selection box (empty: keep the one on the tab)
+		public ScriptChoice? ScriptOverride;     // the script the card's state calls for, when none was chosen on the tab
+		public string Track1 = "", Track2 = "";
+		public int? Track1Offset, Track2Offset;  // 1-based position of the 3-digit CVV in each track's discretionary data
+
+		public void ApplyTo(LiveTransactionOptions keys)
+		{
+			if (!Oda) keys.Oda = OdaChoice.None;
+			keys.OfflinePin = OfflinePin ? (Pin.Length > 0 ? Pin : keys.OfflinePin) : "";
+			keys.IssuerAuthentication = IssuerAuthentication;
+			keys.SecondGenerateAc = SecondGenerateAc;
+			if (!Script) keys.Script = ScriptChoice.None;
+			else if (keys.Script == ScriptChoice.None && ScriptOverride is { } so) keys.Script = so;
+			keys.Magstripe = Magstripe ? new MagstripeInput { Track1 = Track1.Trim(), Track2 = Track2.Trim(), Track1Offset = Track1Offset, Track2Offset = Track2Offset } : null;
+		}
+	}
+
+	// What the card itself says about the run: whether its CVM list asks for
+	// an offline PIN, and whether its state calls for an issuer script.
+	public sealed class PlanFacts
+	{
+		public bool OfflinePinRequired;
+		public string CvmText = "";
+		public int? PinTryCounter;
+		public bool ApplicationBlocked;
+		public ScriptChoice? NeededScript;
+		public string ScriptReason = "";
+
+		public static PlanFacts From(CardReadResult? r)
+		{
+			var f = new PlanFacts();
+			if (r == null) return f;
+			string? cvm = r.Image?.First("8E");
+			if (cvm != null && cvm.Length >= 20)
+			{
+				var methods = new List<string>();
+				for (int i = 16; i + 4 <= cvm.Length; i += 4)
+				{
+					int code = Convert.ToInt32(cvm.Substring(i, 2), 16) & 0x3F;
+					if (code is 0x01 or 0x03 or 0x04 or 0x05) f.OfflinePinRequired = true;
+					methods.Add(code switch { 0x00 => "fail", 0x01 => "plaintext PIN", 0x02 => "online PIN", 0x03 => "plaintext PIN + signature", 0x04 => "enciphered PIN", 0x05 => "enciphered PIN + signature", 0x1E => "signature", 0x1F => "no CVM", _ => code.ToString("X2") });
+				}
+				f.CvmText = "CVM list: " + string.Join(", ", methods.Distinct());
+			}
+			else f.CvmText = "no CVM list on the card";
+			if (r.Data.TryGetValue("9F17", out var ptc) && ptc.Length == 2) f.PinTryCounter = Convert.ToInt32(ptc, 16);
+			f.ApplicationBlocked = r.Trace.Any(l => l.Contains(" 6283")) || r.Warnings.Any(w => w.Contains("6283"));
+			if (f.ApplicationBlocked) { f.NeededScript = ScriptChoice.ApplicationUnblock; f.ScriptReason = "the application is blocked (SELECT returned 6283): APPLICATION UNBLOCK"; }
+			else if (f.PinTryCounter == 0) { f.NeededScript = ScriptChoice.PinUnblock; f.ScriptReason = "the PIN try counter is 0: PIN UNBLOCK"; }
+			return f;
+		}
+	}
+
+	// The selection box shown by Run Transaction in place of the old warning:
+	// one line per part of the transaction, the PIN asked for only when the
+	// card's CVM list wants one, the script offered only when the card needs
+	// one or one was chosen, and the stripe fields when the magnetic-stripe
+	// cases are ticked. Fixed size: the buttons never move.
+	public sealed class TransactionPlanForm : Form
+	{
+		public TransactionPlan Plan { get; } = new();
+		private readonly CheckBox _oda, _pin, _firstAc, _issuerAuth, _secondAc, _script, _mag;
+		private readonly TextBox _pinBox, _track1, _track2, _offset1, _offset2;
+		private readonly Control _magBlock;
+		private readonly bool _scriptChosen, _pinAsked, _scriptOffered;
+
+		public TransactionPlanForm(string reader, LiveTransactionOptions keys, string odaText, string scriptText, PlanFacts facts, bool imkPresent = true)
+		{
+			Text = "Run Transaction";
+			FormBorderStyle = FormBorderStyle.FixedDialog;
+			MaximizeBox = MinimizeBox = false;
+			ShowInTaskbar = false;
+			StartPosition = FormStartPosition.CenterParent;
+			ClientSize = new Size(640, 720);
+			BackColor = UiKit.Canvas;
+			Font = new Font("Segoe UI", 9.75f);
+
+			var card = UiKit.Card();
+			card.Padding = new Padding(22, 16, 22, 14);
+			var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Color.Transparent };
+			stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+			stack.Controls.Add(new Label { Text = "TRANSACTIONS TO RUN", AutoSize = true, Font = new Font("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption, Margin = new Padding(0, 0, 0, 2) });
+			stack.Controls.Add(new Label { Text = $"Card in {reader}. Untick what this run should leave out.", AutoSize = true, ForeColor = UiKit.TextSecondary, Margin = new Padding(0, 0, 0, 10), MaximumSize = new Size(580, 0) });
+
+			bool odaChosen = keys.Oda != OdaChoice.None;
+			_scriptChosen = keys.Script != ScriptChoice.None;
+			_oda = Tick($"Offline data authentication (certificates, DDA, CDA): {odaText}", odaChosen, true);
+			_firstAc = Tick(imkPresent ? "First GENERATE AC and cryptogram validation (untick for offline data authentication only)" : "First GENERATE AC and cryptogram validation (IMK-AC not entered: offline data authentication only)", imkPresent, imkPresent);
+			_issuerAuth = Tick("Issuer authentication: ARPC " + (keys.Arpc == ArpcChoice.Method2 ? "method 2, CSU " + keys.Csu : keys.Arpc == ArpcChoice.Method1 ? "method 1, ARC " + keys.Arc : "method by the card's CVN"), true, true);
+			_secondAc = Tick("Second GENERATE AC (TC after issuer authentication)", true, true);
+
+			// PIN: only when the CVM list asks for an offline PIN.
+			_pin = Tick("Cardholder verification with offline PIN (the CVM list requires it)", facts.OfflinePinRequired, facts.OfflinePinRequired);
+			_pinBox = UiKit.Field("PIN", 12);
+			_pinBox.Text = keys.OfflinePin; _pinBox.PasswordChar = '•'; _pinBox.Width = 120;
+			var pinShell = UiKit.InputShell(_pinBox); pinShell.Width = 140; pinShell.Margin = new Padding(26, 0, 0, 8);
+			var pinRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, BackColor = Color.Transparent, Margin = new Padding(0), WrapContents = false };
+			pinRow.Controls.Add(pinShell);
+			pinRow.Controls.Add(new Label { Text = facts.PinTryCounter is { } ptc ? $"PIN try counter {ptc}" : facts.CvmText, AutoSize = true, ForeColor = UiKit.TextSecondary, Margin = new Padding(10, 6, 0, 0) });
+			_pinAsked = facts.OfflinePinRequired;
+			_pin.Visible = pinRow.Visible = _pinAsked;
+			_pin.CheckedChanged += (s, e) => pinRow.Enabled = _pin.Checked;
+
+			// Script: when the card's state calls for one, or one was chosen on the tab.
+			bool scriptNeeded = facts.NeededScript != null;
+			_script = Tick(scriptNeeded ? $"Issuer script: {facts.ScriptReason}" : $"Issuer script: {scriptText}", scriptNeeded || _scriptChosen, true);
+			_scriptOffered = scriptNeeded || _scriptChosen;
+			_script.Visible = _scriptOffered;
+			if (scriptNeeded && !_scriptChosen) Plan.ScriptOverride = facts.NeededScript;
+
+			_mag = Tick("Magnetic stripe test cases (compare the stripe with the chip)", false, true);
+			foreach (var c in new Control[] { _oda, _pin, pinRow, _firstAc, _issuerAuth, _secondAc, _script, _mag }) stack.Controls.Add(c);
+
+			// Stripe data, shown only when the magnetic-stripe cases are ticked.
+			_track1 = UiKit.Field("B4761340000000019^TEST/CARD^30122010000000000   (sentinels optional)", 90);
+			_track2 = UiKit.Field("4761340000000019=30122010000000000   (sentinels optional)", 45);
+			_offset1 = UiKit.Field("position in track 1 discretionary data", 2);
+			_offset2 = UiKit.Field("position in track 2 discretionary data", 2);
+			var mag = UiKit.SubStack();
+			mag.Margin = new Padding(26, 0, 0, 0);
+			mag.Controls.Add(UiKit.FieldBlock(UiKit.FieldLabel("Track 1 (as read from the stripe)"), UiKit.InputShell(_track1), ""));
+			mag.Controls.Add(UiKit.FieldBlock(UiKit.FieldLabel("Track 2 (as read from the stripe)"), UiKit.InputShell(_track2), ""));
+			mag.Controls.Add(UiKit.TwoColumns(
+				UiKit.FieldBlock(UiKit.FieldLabel("CVV offset in track 1 (1-based)"), UiKit.InputShell(_offset1), ""),
+				UiKit.FieldBlock(UiKit.FieldLabel("iCVV / CVV offset in track 2 (1-based)"), UiKit.InputShell(_offset2), "")));
+			mag.Visible = false;
+			_magBlock = mag;
+			stack.Controls.Add(mag);
+			_mag.CheckedChanged += (s, e) => mag.Visible = _mag.Checked;
+			_secondAc.CheckedChanged += (s, e) => { if (!_secondAc.Checked) { _issuerAuth.Checked = false; _script.Checked = false; } _issuerAuth.Enabled = _secondAc.Checked && _firstAc.Checked; _script.Enabled = _secondAc.Checked && _firstAc.Checked; };
+			_firstAc.CheckedChanged += (s, e) =>
+			{
+				bool on = _firstAc.Checked;
+				if (!on) { _secondAc.Checked = false; _pin.Checked = false; }
+				_secondAc.Enabled = on; _pin.Enabled = on && _pinAsked; pinRow.Enabled = on && _pin.Checked;
+				if (!on) _oda.Checked = true;
+			};
+			if (!imkPresent) { _secondAc.Checked = false; _secondAc.Enabled = false; _pin.Checked = false; _pin.Enabled = false; }
+
+			var note = new Label
+			{
+				Dock = DockStyle.Bottom, Height = 36, AutoSize = false, ForeColor = UiKit.TextSecondary, Font = new Font("Segoe UI", 9f),
+				Text = "Every GENERATE AC moves the card's ATC on; an issuer script changes the card's counters. Nothing else is written.", TextAlign = ContentAlignment.MiddleLeft
+			};
+			var run = UiKit.PrimaryButton("Run", 120);
+			run.Click += (s, e) => { if (Collect()) { DialogResult = DialogResult.OK; Close(); } };
+			var cancel = UiKit.GhostButton("Cancel", 100);
+			cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+			var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, FlowDirection = FlowDirection.RightToLeft, BackColor = Color.Transparent, Padding = new Padding(0, 8, 0, 0) };
+			buttons.Controls.Add(run); buttons.Controls.Add(cancel);
+			card.Controls.Add(stack);
+			card.Controls.Add(note);
+			card.Controls.Add(buttons);
+			stack.BringToFront();
+			var outer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12), BackColor = UiKit.Canvas };
+			outer.Controls.Add(card);
+			Controls.Add(outer);
+			AcceptButton = run; CancelButton = cancel;
+		}
+
+		private static CheckBox Tick(string text, bool on, bool enabled) => new CheckBox
+		{
+			Text = text, Checked = on, Enabled = enabled, AutoSize = true, Margin = new Padding(0, 0, 0, 6),
+			Font = new Font("Segoe UI", 9.75f), ForeColor = UiKit.TextPrimary, BackColor = Color.Transparent, MaximumSize = new Size(580, 0)
+		};
+
+		public bool PinAsked => _pinAsked;
+		public bool ScriptOffered => _scriptOffered;
+
+		// Tests and the harness set the plan without the dialog.
+		public void Set(TransactionPlan p)
+		{
+			_firstAc.Checked = p.Transaction && _firstAc.Enabled;
+			_oda.Checked = p.Oda && _oda.Enabled; _pin.Checked = p.OfflinePin && _pinAsked; _pinBox.Text = p.Pin.Length > 0 ? p.Pin : _pinBox.Text;
+			_issuerAuth.Checked = p.IssuerAuthentication; _secondAc.Checked = p.SecondGenerateAc; _script.Checked = p.Script && _scriptOffered;
+			_mag.Checked = p.Magstripe; _track1.Text = p.Track1; _track2.Text = p.Track2; _offset1.Text = p.Track1Offset?.ToString() ?? ""; _offset2.Text = p.Track2Offset?.ToString() ?? "";
+		}
+
+		public string Problem { get; private set; } = "";
+		public bool Collect()
+		{
+			Plan.Transaction = _firstAc.Checked;
+			Plan.Oda = _oda.Checked; Plan.OfflinePin = _pinAsked && _pin.Checked; Plan.Pin = new string(_pinBox.Text.Where(char.IsDigit).ToArray());
+			Plan.IssuerAuthentication = _issuerAuth.Checked; Plan.SecondGenerateAc = _secondAc.Checked; Plan.Script = _scriptOffered && _script.Checked;
+			Plan.Magstripe = _mag.Checked; Plan.Track1 = _track1.Text.Trim(); Plan.Track2 = _track2.Text.Trim();
+			Plan.Track1Offset = Offset(_offset1.Text); Plan.Track2Offset = Offset(_offset2.Text);
+			Problem = "";
+			if (Plan.OfflinePin && Plan.Pin.Length is < 4 or > 12) Problem = "Type the offline PIN (4 to 12 digits), or untick cardholder verification.";
+			if (Plan.Magstripe && Plan.Track2.Length == 0) Problem = "Type track 2 as read from the magnetic stripe (track 1 and the offsets are optional).";
+			if (Plan.Magstripe && (_offset1.Text.Trim().Length > 0 && Plan.Track1Offset == null || _offset2.Text.Trim().Length > 0 && Plan.Track2Offset == null)) Problem = "A CVV offset must be a positive number (1 = first digit of the discretionary data).";
+			if (Problem.Length > 0) { AlertForm.Show(this, "Run Transaction", Problem, null, AlertKind.Warning); return false; }
+			return true;
+		}
+
+		private static int? Offset(string s) => int.TryParse(s.Trim(), out int off) && off > 0 ? off : null;
+	}
+}

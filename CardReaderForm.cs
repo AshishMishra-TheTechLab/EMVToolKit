@@ -1,0 +1,879 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Drawing;
+using System.Text;
+using System.Windows.Forms;
+
+namespace TLV_Parser
+{
+	public partial class CardReaderForm : UserControl
+	{
+		private readonly EmvTlvParser _parser = new EmvTlvParser();
+		private CardReadResult? _last;
+
+		// Tests: a scripted card instead of a PC/SC reader.
+		public Func<string, ICardTransport>? ConnectOverride { get; set; }
+		public Func<IReadOnlyList<string>>? ListOverride { get; set; }
+
+		public event Action<string>? SendToParser;
+		private LiveTransactionResult? _lastTxn;
+		private readonly Dictionary<string, int> _lastAtcByPan = new();   // per tab instance: the ATC seen on each card this session   // ATC seen per card, so the next run can check it advanced
+
+		public CardReadResult? LastRead => _last;
+		public string VerdictText => _verdictText;
+
+		public CardReaderForm()
+		{
+			InitializeComponent();
+			btnRefresh.Click += (s, e) => RefreshReaders();
+			btnRead.Click += (s, e) => ReadCard();
+			btnClear.Click += (s, e) => Clear();
+			btnTransaction.Click += (s, e) => RunTransaction();
+			btnToParser.Click += (s, e) => { if (_last != null) SendToParser?.Invoke(_last.Perso); };
+			btnReport.Click += (s, e) => SaveReport();
+			lblSavedPath.LinkClicked += (s, e) => OpenSavedPath(e);
+			lvStages.SelectedIndexChanged += (s, e) => StageSelected();
+			lvChecks.SelectedIndexChanged += (s, e) => CheckSelected();
+			this.Load += (s, e) => RefreshReaders();
+		}
+
+		public void RefreshReaders()
+		{
+			string? keep = cboReader.SelectedItem as string;
+			cboReader.Items.Clear();
+			try
+			{
+				var readers = ListOverride?.Invoke() ?? Pcsc.ListReaders();
+				foreach (var r in readers) cboReader.Items.Add(r);
+				lblStatus.Text = readers.Count == 0 ? "No reader found. Plug one in and press Refresh." : $"{readers.Count} reader(s) found.";
+			}
+			catch (Exception ex) { lblStatus.Text = ex.Message; }
+			if (cboReader.Items.Count > 0)
+				cboReader.SelectedIndex = keep != null && cboReader.Items.Contains(keep) ? cboReader.Items.IndexOf(keep) : 0;
+			LockInterfaceToReaders();
+		}
+
+		// A system with only contact readers can only do contact: the interface
+		// is set to Contact and Auto / Contactless cannot be chosen. Likewise
+		// for contactless-only. Readers whose name says nothing leave the choice open.
+		public string InterfaceLock { get; private set; } = "";
+		private void LockInterfaceToReaders()
+		{
+			var hints = cboReader.Items.Cast<string>().Select(EmvCardReader.ReaderHint).ToList();
+			string lockTo = hints.Count > 0 && hints.All(h => h == "contact") ? "contact" : hints.Count > 0 && hints.All(h => h == "contactless") ? "contactless" : "";
+			InterfaceLock = lockTo;
+			var buttons = interfaceBar.Controls.OfType<Button>().ToList();   // Auto, Contact, Contactless
+			for (int i = 0; i < buttons.Count; i++) buttons[i].Enabled = lockTo.Length == 0 || i == (lockTo == "contact" ? 1 : 2);
+			if (lockTo == "contact" && _interfaceIndex != 1) selectInterface(1);
+			if (lockTo == "contactless" && _interfaceIndex != 2) selectInterface(2);
+		}
+		public int InterfaceIndex => _interfaceIndex;
+		public void SelectInterface(int index) => selectInterface(index);
+
+		// The reader to use: the one chosen, else the first one that has a card
+		// in it, else the first reader listed. Refreshes the list if it is empty.
+		// Every reader is probed, the chosen one first; the first with a card in
+		// it is used and shown in the dropdown. No card anywhere → error dialog.
+		private string? PickReader()
+		{
+			if (ConnectOverride != null)
+			{
+				string wantKind = _interfaceIndex == 1 ? "contact" : _interfaceIndex == 2 ? "contactless" : "";
+				var names = cboReader.Items.Cast<string>().ToList();
+				if (wantKind.Length > 0)
+					foreach (var n in names)
+					{
+						string? h = EmvCardReader.ReaderHint(n);
+						if (h == wantKind) return n;
+						if (h == null) { try { using var probe = ConnectOverride(n); if (EmvCardReader.AtrHint(probe.Atr) == wantKind) return n; } catch (PcscException) { } }
+					}
+				return cboReader.SelectedItem as string ?? (names.Count > 0 ? names[0] : null);
+			}
+			if (cboReader.Items.Count == 0) RefreshReaders();
+			if (cboReader.Items.Count == 0)
+			{
+				lblStatus.Text = "No reader found. Plug one in and press Refresh.";
+				AlertForm.Show(FindForm(), "Card reader", "No smart card reader is connected.", "Plug a reader in and press Refresh.");
+				return null;
+			}
+			var order = cboReader.Items.Cast<string>().ToList();
+			if (cboReader.SelectedItem is string chosen) { order.Remove(chosen); order.Insert(0, chosen); }
+			// Contact or Contactless chosen: only a reader of that kind is used, by its
+			// name when the name says, else by the ATR of the card found in it.
+			string want = _interfaceIndex == 1 ? "contact" : _interfaceIndex == 2 ? "contactless" : "";
+			var skipped = new List<string>();
+			foreach (string name in order)
+			{
+				string? hint = EmvCardReader.ReaderHint(name);
+				if (want.Length > 0 && hint != null && hint != want) { skipped.Add(name); continue; }
+				try
+				{
+					using var probe = Pcsc.Connect(name);
+					if (want.Length > 0 && hint == null && EmvCardReader.AtrHint(probe.Atr) != want) { skipped.Add(name); continue; }
+					cboReader.SelectedItem = name; lblStatus.Text = $"Card found in {name}."; return name;
+				}
+				catch (PcscException) { }
+			}
+			ReaderError(new PcscException(0x8010000C), want.Length > 0 ? $"a {want} reader ({string.Join(", ", order.Except(skipped))}{(skipped.Count > 0 ? $"; not {want}: {string.Join(", ", skipped)}" : "")})" : $"any of {order.Count} reader(s): {string.Join(", ", order)}");
+			return null;
+		}
+
+		// CA keys come from the shared dictionary (RID + index 8F), as on the Certification tab.
+		public CaKeyStore KeyStore { get; set; } = CaKeyStore.Current;
+		public TransactionPlan? PlanOverride { get; set; }   // tests and the harness: the plan without the dialog
+
+		public ReadOptions Options()
+		{
+			var o = new ReadOptions
+			{
+				Interface = _interfaceIndex switch { 1 => ReadInterface.Contact, 2 => ReadInterface.Contactless, _ => ReadInterface.Auto },
+				Amount = Pad(txtAmount.Text, 12), Country = Pad(txtCountry.Text, 4), Currency = Pad(txtCurrency.Text, 4),
+				PreferredAid = SelectedAid,
+				CaLookup = (rid, index) => KeyStore.Find(rid, index)?.Key
+			};
+			foreach (var line in txtTerminal.Text.Split('\n'))
+			{
+				int eq = line.IndexOf('=');
+				if (eq <= 0) continue;
+				string key = line.Substring(0, eq).Trim().ToUpperInvariant(), value = Hex(line.Substring(eq + 1));
+				switch (key)
+				{
+					case "FLOOR": if (value.Length == 12) o.FloorLimit = value; break;
+					case "TAC_DENIAL": if (value.Length == 10) o.TacDenial = value; break;
+					case "TAC_ONLINE": if (value.Length == 10) o.TacOnline = value; break;
+					case "TAC_DEFAULT": if (value.Length == 10) o.TacDefault = value; break;
+					default:
+						string tag = Hex(key);
+						if (tag.Length >= 2 && tag == key && value.Length % 2 == 0) o.Terminal[tag] = value;
+						break;
+				}
+			}
+			return o;
+		}
+
+		// The AID chosen in the Application dropdown, or null for the first listed.
+		public string? SelectedAid => cboAid.SelectedItem is string s && s != AutoAid ? s.Split(' ')[0] : null;
+
+		public void SelectAid(string aid)
+		{
+			for (int i = 0; i < cboAid.Items.Count; i++)
+				if (cboAid.Items[i] is string s && s.StartsWith(aid, StringComparison.OrdinalIgnoreCase)) { cboAid.SelectedIndex = i; return; }
+		}
+
+		public void SetIssuerKeys(string imkAc, string imkSmi, string imkSmc)
+		{
+			txtImkAc.Text = imkAc; txtImkSmi.Text = imkSmi; txtImkSmc.Text = imkSmc;
+		}
+
+		public LiveTransactionOptions TransactionOptions() => new LiveTransactionOptions
+		{
+			ImkAc = Hex(txtImkAc.Text), ImkSmi = Hex(txtImkSmi.Text), ImkSmc = Hex(txtImkSmc.Text),
+			Arpc = (ArpcChoice)Math.Max(0, cboArpc.SelectedIndex),
+			Script = cboScript.SelectedIndex switch { 1 or 2 => ScriptChoice.PinUnblock, 3 or 4 => ScriptChoice.ApplicationUnblock, _ => ScriptChoice.None },
+			ScriptTiming = cboScript.SelectedIndex is 2 or 4 ? ScriptTiming.BeforeFinalAc : ScriptTiming.AfterFinalAc,
+			Oda = cboOda.SelectedIndex switch { 1 => OdaChoice.Auto, 2 => OdaChoice.DdaAndCda, 3 => OdaChoice.DdaOnly, 4 => OdaChoice.CdaOnly, _ => OdaChoice.None },
+			PreviousAtc = _last?.Image?.PanDigits is { } pan && _lastAtcByPan.TryGetValue(pan, out var prevAtc) ? prevAtc : null,
+			Csu = Hex(txtCsu.Text).Length == 8 ? Hex(txtCsu.Text) : "08800000",
+			OfflinePin = new string(txtPin.Text.Where(char.IsDigit).ToArray()),
+			FirstAc = (FirstAcChoice)Math.Max(0, cboFirstAc.SelectedIndex)
+		};
+
+		// Tests and the harness: the transaction choices without the dropdowns.
+		public void SetTransactionChoices(string offlinePin, FirstAcChoice firstAc, ScriptChoice script = ScriptChoice.None, ScriptTiming timing = ScriptTiming.AfterFinalAc, OdaChoice oda = OdaChoice.Auto)
+		{
+			txtPin.Text = offlinePin; cboFirstAc.SelectedIndex = (int)firstAc; cboOda.SelectedIndex = oda switch { OdaChoice.Auto => 1, OdaChoice.DdaAndCda => 2, OdaChoice.DdaOnly => 3, OdaChoice.CdaOnly => 4, _ => 0 };
+			cboScript.SelectedIndex = script == ScriptChoice.None ? 0 : (script == ScriptChoice.PinUnblock ? 1 : 3) + (timing == ScriptTiming.BeforeFinalAc ? 1 : 0);
+		}
+
+		private static string Hex(string s) => new string(s.Trim().Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
+
+		// Keeps the Application dropdown in step with what the card listed.
+		private void ShowAids(CardReadResult r)
+		{
+			string? keep = SelectedAid;
+			cboAid.Items.Clear();
+			cboAid.Items.Add(AutoAid);
+			foreach (var aid in r.Aids)
+				cboAid.Items.Add(r.AidLabels.TryGetValue(aid, out var label) && label.Length > 0 ? $"{aid}  ({label})" : aid);
+			cboAid.SelectedIndex = 0;
+			if (keep != null) SelectAid(keep);
+		}
+
+		private static string Pad(string s, int len)
+		{
+			s = new string(s.Trim().Where(Uri.IsHexDigit).ToArray());
+			return s.Length >= len ? s.Substring(s.Length - len) : s.PadLeft(len, '0');
+		}
+
+		// ── Running work against the card ────────────────────────────────
+		// With a scripted transport (tests, the render harness) the work runs
+		// synchronously and the outcome is returned. With a real reader it runs
+		// on a worker thread while a progress window lists each section as the
+		// card goes through it; the outcome is shown when it finishes.
+		public sealed class RunOutcome
+		{
+			public CardReadResult? Read; public LiveTransactionResult? Txn; public string? Status; public Exception? Error;
+		}
+
+		private bool _busy;
+		private void SetBusy(bool busy)
+		{
+			_busy = busy;
+			btnRead.Enabled = btnTransaction.Enabled = btnRefresh.Enabled = !busy;
+			Cursor = busy ? Cursors.AppStarting : Cursors.Default;
+		}
+
+		// Runs the work on the card: once on the reader given, or, with the
+		// interface on Auto and another reader present, a second time on the
+		// other interface after the card is tapped or inserted there. Results
+		// of two passes are merged. ConnectOverride (tests) runs synchronously.
+		private RunOutcome? Execute(string title, string? reader, Func<ICardTransport, ReadInterface, Action<string>?, RunOutcome> work, Action<RunOutcome>? then = null, bool bothIfAuto = true)
+		{
+			ReadInterface chosen = _interfaceIndex switch { 1 => ReadInterface.Contact, 2 => ReadInterface.Contactless, _ => ReadInterface.Auto };
+			var others = cboReader.Items.Cast<string>().Where(n => n != reader).ToList();
+			bool wantBoth = bothIfAuto && chosen == ReadInterface.Auto && others.Count > 0;
+			if (ConnectOverride != null)
+			{
+				RunOutcome o;
+				try
+				{
+					ReadInterface first;
+					using (var probe = ConnectOverride(reader ?? "")) first = InterfacePasses.PassInterface(chosen, probe.Name, probe.Atr);
+					if (wantBoth && first == ReadInterface.Contactless)
+					{
+						// Contact always goes first: the chip reader is the other one here.
+						RunOutcome oc; using (var c = ConnectOverride(others[0])) oc = work(c, ReadInterface.Contact, null);
+						using var cl = ConnectOverride(reader ?? "");
+						o = oc.Error != null ? oc : Merge(oc, Try(() => work(cl, ReadInterface.Contactless, null)), ReadInterface.Contactless);
+					}
+					else
+					{
+						using (var card = ConnectOverride(reader ?? "")) o = work(card, first, null);
+						if (wantBoth && o.Error == null)
+						{
+							using var card2 = ConnectOverride(others[0]);
+							o = Merge(o, Try(() => work(card2, InterfacePasses.Opposite(first), null)), InterfacePasses.Opposite(first));
+						}
+					}
+				}
+				catch (PcscException ex) { o = new RunOutcome { Error = ex }; }
+				if (then != null) then(o); else Present(o, reader);
+				return o;
+			}
+			if (_busy) return null;
+			SetBusy(true);
+			var progress = new TransactionProgressForm(title);
+			progress.Show(FindForm());
+			Action<string> onSection = s => { try { BeginInvoke(() => progress.Step(s)); } catch { } };
+			_onTrace = s => { try { BeginInvoke(() => progress.Line(s)); } catch { } };
+			Task.Run(() =>
+			{
+				try
+				{
+					// The connection made to find the card is the one the pass uses:
+					// reconnecting would drop a contactless card out of the field.
+					var card = Pcsc.Connect(reader!);
+					ReadInterface first = InterfacePasses.PassInterface(chosen, card.Name, card.Atr);
+					if (wantBoth && first == ReadInterface.Contactless)
+					{
+						// Contact always goes first. The card was presented contactless:
+						// ask for it in the chip reader, run there, then ask for the tap.
+						card.Dispose();
+						var contactCard = WaitForCard(others, ReadInterface.Contactless, onSection);
+						if (contactCard != null)
+						{
+							var oc = Pass(contactCard, ReadInterface.Contact, work, onSection);
+							if (oc.Error != null) return oc;
+							return Merge(oc, SecondPass(new List<string> { reader! }.Concat(others.Where(n => n != contactCard.Name)).ToList(), ReadInterface.Contactless, work, onSection), ReadInterface.Contactless);
+						}
+						card = Pcsc.Connect(reader!);   // no chip reader answered: contactless only
+					}
+					var o = Pass(card, first, work, onSection);
+					if (!wantBoth || o.Error != null) return o;
+					return Merge(o, SecondPass(others, InterfacePasses.Opposite(first), work, onSection), InterfacePasses.Opposite(first));
+				}
+				catch (Exception ex) { return new RunOutcome { Error = ex }; }
+			}).ContinueWith(t =>
+			{
+				try
+				{
+					BeginInvoke(() =>
+					{
+						SetBusy(false);
+						if (then != null) { progress.Finish(); then(t.Result); return; }
+						Present(t.Result, reader);
+						progress.Done(_verdictText.Length > 0 ? _verdictText : lblStatus.Text, _verdictStatus);
+					});
+				}
+				catch { }
+			});
+			return null;
+		}
+
+		// The pass on the other interface: wait for the card there, run, and if
+		// the card left the field mid-way ask for it again once.
+		private static RunOutcome? SecondPass(List<string> readers, ReadInterface iface, Func<ICardTransport, ReadInterface, Action<string>?, RunOutcome> work, Action<string> onSection)
+		{
+			RunOutcome? o = null;
+			for (int attempt = 1; attempt <= 2; attempt++)
+			{
+				var card = WaitForCard(readers, InterfacePasses.Opposite(iface), onSection, attempt == 2);
+				if (card == null) { if (attempt == 2) onSection("PASS RESULT FAIL"); return o; }
+				o = Pass(card, iface, work, onSection, announce: attempt == 1, close: false);
+				if (o.Error is PcscException pe && IsCommunicationLoss(pe.Code) && attempt == 1) { onSection("PASS RETRY"); continue; }
+				onSection("PASS RESULT " + PassVerdict(o));
+				break;
+			}
+			return o;
+		}
+
+		private static RunOutcome Try(Func<RunOutcome> f) { try { return f(); } catch (Exception ex) { return new RunOutcome { Error = ex }; } }
+
+		public static bool IsCommunicationLoss(uint code) => code is 0x8010002F or 0x80100069 or 0x80100066 or 0x80100067 or 0x8010000C or 0x80100068;
+
+		// One pass over the card on one interface, announced to the progress
+		// window as a branch and closed with that branch's own result. The
+		// connection is closed here. A reader or card error becomes the outcome's
+		// error, not an exception, so the other pass's results survive.
+		private static RunOutcome Pass(ICardTransport card, ReadInterface iface, Func<ICardTransport, ReadInterface, Action<string>?, RunOutcome> work, Action<string> onSection, bool announce = true, bool close = true)
+		{
+			if (announce) onSection($"PASS {InterfacePasses.Label(iface)}");
+			RunOutcome o;
+			try { using (card) o = work(card, iface, onSection); }
+			catch (Exception ex) { o = new RunOutcome { Error = ex }; }
+			if (close) onSection("PASS RESULT " + PassVerdict(o));
+			return o;
+		}
+
+		public static string PassVerdict(RunOutcome o)
+		{
+			if (o.Error != null || o.Read == null) return "FAIL";
+			if (o.Read.Stages.Any(s => s.Status == StageStatus.Fail) || o.Read.Checks.Any(c => c.Status == PvtStatus.Fail)) return "FAIL";
+			if (o.Read.Stages.Any(s => s.Status == StageStatus.Warn) || o.Read.Checks.Any(c => c.Status == PvtStatus.Warn)) return "WARN";
+			return "PASS";
+		}
+
+		// Asks for the card on the other interface and waits for it (up to 60 s),
+		// returning the live connection so the pass runs on it without a reconnect.
+		private static ICardTransport? WaitForCard(List<string> readers, ReadInterface current, Action<string> onSection, bool again = false)
+		{
+			string ask = current == ReadInterface.Contact ? "TAP THE CARD ON THE CONTACTLESS READER" : "INSERT THE CARD IN THE CHIP READER";
+			onSection(again ? (current == ReadInterface.Contact ? "TAP THE CARD AGAIN AND HOLD IT STILL" : "INSERT THE CARD AGAIN AND LEAVE IT IN") : ask);
+			var until = DateTime.UtcNow.AddSeconds(60);
+			while (DateTime.UtcNow < until)
+			{
+				foreach (var name in readers)
+				{
+					try { return Pcsc.Connect(name); }
+					catch (PcscException) { }
+				}
+				Thread.Sleep(300);
+			}
+			return null;
+		}
+
+		private static RunOutcome Merge(RunOutcome a, RunOutcome? b, ReadInterface second)
+		{
+			string label = InterfacePasses.Label(second);
+			if (a.Read == null) return a;
+			if (b == null || b.Error != null || b.Read == null)
+			{
+				// The other interface gave no result: no card presented in time, or
+				// the card left the field. The first pass is kept, labelled by its
+				// interface, and the other interface gets one stage saying what happened.
+				var stub = new CardReadResult { Reader = a.Read.Reader, Interface = label.ToLowerInvariant(), Aid = a.Read.Aid };
+				if (b == null)
+				{
+					stub.Stages.Add(new StageResult { Name = "Card presented", Status = StageStatus.NotRun, Summary = "No card was presented on this interface within 60 seconds; only the other interface was run." });
+					stub.Warnings.Add("Pass skipped: no card presented within 60 seconds.");
+				}
+				else
+				{
+					string why = b.Error is PcscException pe ? $"PC/SC error 0x{pe.Code:X8}: {pe.Message}" : b.Error?.Message ?? "no result";
+					stub.Stages.Add(new StageResult { Name = "Card communication", Status = StageStatus.Fail, Summary = $"The {label.ToLowerInvariant()} pass stopped: {why} The card must stay on the reader until every step has finished; present it again and keep it still." });
+					stub.Warnings.Add($"Pass stopped: {why}");
+				}
+				var merged = InterfacePasses.Merge(a.Read, stub);
+				if (a.Txn != null) a.Txn.Read = merged;
+				return new RunOutcome { Read = merged, Txn = a.Txn, Status = a.Status };
+			}
+			var read = InterfacePasses.Merge(a.Read, b.Read);
+			var txn = a.Txn != null && b.Txn != null ? InterfacePasses.Merge(a.Txn, b.Txn, read) : null;
+			return new RunOutcome { Read = read, Txn = txn, Status = $"{a.Status} | {b.Status}".Replace("| .", "|") };
+		}
+
+		private Action<string>? _onTrace;   // set while a run is in progress: trace lines go to the progress window
+
+		private void Present(RunOutcome o, string? reader)
+		{
+			if (o.Error is PcscException pex) { ReaderError(pex, reader); return; }
+			if (o.Error != null) { lblStatus.Text = o.Error.Message; txtTrace.Text = o.Error.ToString(); SetVerdict("ERROR — " + o.Error.Message, StageStatus.Fail); return; }
+			if (o.Read == null) return;
+			if (o.Status != null) lblStatus.Text = o.Status;
+			_lastTxn = o.Txn;
+			if (o.Txn?.Atc is { Length: 4 } atcHex && o.Read.Image?.PanDigits is { } atcPan) _lastAtcByPan[atcPan] = Convert.ToInt32(atcHex, 16);
+			Show(o.Read, o.Txn);
+		}
+
+		public CardReadResult? ReadCard()
+		{
+			string? reader = PickReader();
+			if (reader == null && ConnectOverride == null) return null;
+			var baseOpt = Options();
+			var catalog = _parser.Catalog;
+			var o = Execute("Reading the card", reader, (card, iface, onSection) =>
+			{
+				var oc = new RunOutcome();
+				var opt = baseOpt.With(iface); opt.OnSection = onSection; opt.OnTrace = onSection == null ? null : _onTrace;
+				try
+				{
+					oc.Read = EmvCardReader.Read(card, opt, catalog);
+					oc.Status = $"Read {oc.Read.Interface}: {oc.Read.Aids.Count} application(s), {oc.Read.Records.Count} record(s)" + (oc.Read.Warnings.Count > 0 ? $", {oc.Read.Warnings.Count} warning(s)" : "") + ".";
+				}
+				catch (CardReadException ex) { oc.Read = ex.Partial; oc.Read.Warnings.Add(ex.Message); oc.Status = "Read stopped: " + ex.Message; }
+				return oc;
+			});
+			return o?.Read;
+		}
+
+		public LiveTransactionResult? RunTransaction()
+		{
+			string? reader = PickReader();
+			if (reader == null && ConnectOverride == null) return null;
+			var keys = TransactionOptions();
+			bool imkOk = keys.ImkAc.Length is 32 or 48;
+			if (ConnectOverride != null)
+			{
+				var plan = PlanOverride ?? new TransactionPlan();
+				if (!imkOk) plan.Transaction = false;
+				plan.ApplyTo(keys);
+				return RunTransactionWith(reader, keys, plan.Transaction)?.Txn;
+			}
+			// Read the card first (nothing on it changes), so the selection box
+			// asks for a PIN only when the CVM list wants one and offers a script
+			// only when the card's state calls for one. Then run what was ticked.
+			var readOpt = Options();
+			Execute("Reading the card", reader, (card, iface, onSection) =>
+			{
+				var oc = new RunOutcome();
+				var opt = readOpt.With(iface); opt.OnSection = onSection; opt.OnTrace = onSection == null ? null : _onTrace;
+				try { oc.Read = EmvCardReader.Read(card, opt, _parser.Catalog); }
+				catch (CardReadException ex) { oc.Read = ex.Partial; oc.Read.Warnings.Add(ex.Message); }
+				return oc;
+			}, look =>
+			{
+				if (look.Error != null) { Present(look, reader); return; }
+				using var plan = new TransactionPlanForm(reader ?? "the reader", keys, cboOda.Text, cboScript.Text, PlanFacts.From(look.Read), imkOk);
+				if (plan.ShowDialog(this) != DialogResult.OK) { if (look.Read != null) Show(look.Read); return; }
+				plan.Plan.ApplyTo(keys);
+				RunTransactionWith(reader, keys, plan.Plan.Transaction);
+			}, bothIfAuto: false);
+			return null;
+		}
+
+		private LiveTransactionOptions? _lastKeys;   // the options the last transaction actually ran with (after the plan), for the report
+		// The run itself: a transaction, or offline data authentication alone
+		// when the first GENERATE AC was left out of the plan.
+		private RunOutcome? RunTransactionWith(string? reader, LiveTransactionOptions keys, bool transaction = true)
+		{
+			_lastKeys = keys;
+			var baseOpt = Options();
+			var catalog = _parser.Catalog;
+			return Execute(transaction ? "Running the transaction" : "Offline data authentication", reader, (card, iface, onSection) =>
+			{
+				var oc = new RunOutcome();
+				var opt = baseOpt.With(iface); opt.OnSection = onSection; opt.OnTrace = onSection == null ? null : _onTrace;
+				try
+				{
+					oc.Txn = transaction ? LiveTransaction.Run(card, opt, keys, catalog) : LiveTransaction.RunOda(card, opt, catalog);
+					oc.Txn.Read.Checks.RemoveAll(c => !transaction && c.Group.EndsWith("Dynamic"));
+					oc.Read = oc.Txn.Read;
+					oc.Status = !transaction ? "ODA run complete."
+						: oc.Txn.ArqcVerified
+						? (oc.Txn.TcVerified ? "Transaction complete: ARQC and TC verified." : "ARQC verified; see the result for the second GENERATE AC.")
+						: "Transaction ran, but the cryptogram did not verify with this IMK-AC.";
+				}
+				catch (CardReadException ex) { oc.Read = ex.Partial; oc.Read.Warnings.Add(ex.Message); oc.Status = (transaction ? "Transaction stopped: " : "ODA stopped: ") + ex.Message; }
+				return oc;
+			});
+		}
+
+		// Offline data authentication on its own (the plan with the first
+		// GENERATE AC left out): certificates, DDA, CDA, no issuer keys needed.
+		public LiveTransactionResult? RunOda()
+		{
+			string? reader = PickReader();
+			if (reader == null && ConnectOverride == null) return null;
+			var keys = TransactionOptions();
+			var plan = new TransactionPlan { Transaction = false };
+			plan.ApplyTo(keys);
+			return RunTransactionWith(reader, keys, transaction: false)?.Txn;
+		}
+
+		// Renders a result (from a reader or a test) into the two panes.
+		public void Show(CardReadResult r, LiveTransactionResult? txn = null)
+		{
+			_last = r;
+			ShowAids(r);
+			var trace = new StringBuilder();
+			foreach (var line in r.Trace) trace.AppendLine(line);
+			if (r.Warnings.Count > 0)
+			{
+				trace.AppendLine();
+				foreach (var w in r.Warnings) trace.AppendLine("! " + w);
+			}
+			if (txn != null)
+			{
+				// The transaction summary closes the trace; the parsed records are on the Parser tab.
+				trace.AppendLine();
+				trace.AppendLine("──── TRANSACTION SUMMARY ────");
+				foreach (var line in txn.Summary) trace.AppendLine("  " + line);
+				trace.AppendLine($"  Result: ARQC {(txn.ArqcVerified ? "verified" : "NOT verified")}" +
+								 (txn.Cid2.Length > 0 ? $", second AC {LiveTransaction.CidName(txn.Cid2)} {(txn.TcVerified ? "verified" : "NOT verified")}" : "") +
+								 (txn.ScriptSent ? $", script {(txn.ScriptAccepted ? "accepted" : "rejected")}" : ""));
+			}
+			txtTrace.Text = trace.ToString();
+			RenderStages(r, txn);
+
+			bool haveImage = r.Perso.Length > "XEMV".Length;
+			cardFace.Show(r.Image);
+			btnToParser.Enabled = haveImage;
+			btnReport.Enabled = true;
+		}
+
+		// "Saved → folder (click to open)", the same link the CA tab shows.
+		public string SavedPathText => lblSavedPath.Text;
+		private void ShowSavedPath(string folder)
+		{
+			if (folder.Length == 0) { lblSavedPath.Text = ""; lblSavedPath.Links.Clear(); return; }
+			lblSavedPath.Text = $"Saved → {folder}  (click to open)";
+			lblSavedPath.Links.Clear();
+			lblSavedPath.Links.Add(new LinkLabel.Link(lblSavedPath.Text.IndexOf(folder, StringComparison.Ordinal), folder.Length, folder));
+		}
+
+		private void OpenSavedPath(LinkLabelLinkClickedEventArgs e)
+		{
+			if (e.Link?.LinkData is not string path || !Directory.Exists(path)) return;
+			try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = path, UseShellExecute = true }); }
+			catch { /* non-fatal */ }
+		}
+
+		// ── Word report ──────────────────────────────────────────────────
+		// PAN_DD_MM_YYYY_HH_MM_SS_Verdict.docx
+		public string ReportFileName => $"{TransactionReport.MaskPan(_last?.Image?.PanDigits) ?? "card"}_{DateTime.Now:dd_MM_yyyy_HH_mm_ss}_{(_last != null ? TransactionReport.Verdict(_last) : "READ")}.docx";
+
+		private void SaveReport()
+		{
+			if (_last == null) { lblStatus.Text = "Read a card or run a transaction first."; return; }
+			using var dlg = new SaveFileDialog { Filter = "Word document (*.docx)|*.docx", FileName = ReportFileName, Title = "Save transaction report" };
+			if (dlg.ShowDialog(this) != DialogResult.OK) return;
+			try { SaveReportTo(dlg.FileName); }
+			catch (Exception ex) { AlertForm.Show(FindForm(), "Report", "The report could not be saved.", ex.Message); }
+		}
+
+		// Writes the report and shows the folder as a link. Tests call this directly.
+		public void SaveReportTo(string path)
+		{
+			if (_last == null) return;
+			File.WriteAllBytes(path, TransactionReport.Build(_last, _lastTxn, _verdictText, Options(), _lastTxn != null ? _lastKeys ?? TransactionOptions() : null));
+			lblStatus.Text = "";
+			ShowSavedPath(Path.GetDirectoryName(path) ?? "");
+		}
+
+		// The reader could not give us a card: say so in a dialog, the banner
+		// and the status line, and leave the previous results untouched.
+		public string? LastReaderError { get; private set; }
+		private void ReaderError(PcscException ex, string? reader)
+		{
+			string what = ex.Message;
+			LastReaderError = what;
+			lblStatus.Text = what;
+			SetVerdict("NO CARD — " + what.TrimEnd('.'), StageStatus.Fail);
+			if (ConnectOverride == null)
+				AlertForm.Show(FindForm(), "Card reader", what, reader == null ? null : (reader.StartsWith("any of") || reader.StartsWith("a ") ? "Looked in " + reader + "." : "Reader: " + reader + "."));
+		}
+
+		// ── Stage list and verdict banner ────────────────────────────────
+		private void RenderStages(CardReadResult r, LiveTransactionResult? txn)
+		{
+			lvStages.BeginUpdate();
+			lvStages.Items.Clear();
+			lvStages.Groups.Clear();
+			lvStages.ShowGroups = true;
+			foreach (var s in r.Stages)
+			{
+				var item = new ListViewItem(new[] { s.Name, StatusText(s.Status), s.Summary }) { Tag = s, ToolTipText = s.Summary };
+				item.Group = GroupFor(lvStages, StageGroup(s.Name));
+				lvStages.Items.Add(item);
+			}
+			lvStages.EndUpdate();
+			RenderChecks(r);
+			lblStageDetail.Text = _resultsView == 0 ? "Select a stage to read its full result; the APDU trace jumps to it." : ChecksSummary(r);
+
+			var (text, status) = Verdict(r, txn);
+			// A personalisation check that fails fails the card, as it would on a
+			// validation tool; every failed check is named with its reason.
+			var failedChecks = r.Checks.Where(c => c.Status == PvtStatus.Fail).ToList();
+			if (failedChecks.Count > 0 && r.Aid.Length > 0)
+			{
+				text += $" — {failedChecks.Count} validation check{(failedChecks.Count == 1 ? "" : "s")} FAILED: " + string.Join("; ", failedChecks.Select(c => $"{c.Id} ({Plain(c.Summary)})"));
+				status = StageStatus.Fail;
+			}
+			SetVerdict(text, status);
+			FailureReasons = FailureList(r);
+			if (failedChecks.Count > 0 && !r.Stages.Any(s => s.Status == StageStatus.Fail))
+			{
+				// Nothing wrong in the flow itself: show the checks, the first failed one selected.
+				selectResultsView(1);
+				int at = r.Checks.IndexOf(failedChecks[0]);
+				if (at >= 0 && at < lvChecks.Items.Count) { lvChecks.Items[at].Selected = true; lvChecks.EnsureVisible(at); }
+			}
+			if (FailureReasons.Count > 0 && lvChecks.SelectedItems.Count == 0 && lvStages.SelectedItems.Count == 0)
+			{
+				lblStageDetail.Text = "Failed: " + string.Join("   •   ", FailureReasons.Take(4)) + (FailureReasons.Count > 4 ? $"   … and {FailureReasons.Count - 4} more (see the report)" : "");
+				lblStageDetail.ForeColor = StatusColor(StageStatus.Fail);
+			}
+		}
+
+		// Every failed stage and failed check with its reason, for the banner tooltip and the operator.
+		public IReadOnlyList<string> FailureReasons { get; private set; } = Array.Empty<string>();
+		public static List<string> FailureList(CardReadResult r)
+		{
+			var list = new List<string>();
+			list.AddRange(r.Stages.Where(s => s.Status == StageStatus.Fail).Select(s => $"{s.Name}: {s.Summary}"));
+			list.AddRange(r.Checks.Where(c => c.Status == PvtStatus.Fail).Select(c => $"{c.Id} — {c.Description}: {string.Join(" ", c.Lines.Where(l => l.StartsWith("✘")).Select(l => l.Substring(2)))}"));
+			return list;
+		}
+
+		// The validation checks, grouped as the PVT report lists them.
+		private int _resultsView;
+		public int ResultsView => _resultsView;
+		public IReadOnlyList<PvtCheck> ShownChecks => lvChecks.Items.Cast<ListViewItem>().Select(i => (PvtCheck)i.Tag!).ToList();
+		private void RenderChecks(CardReadResult r)
+		{
+			lvChecks.BeginUpdate();
+			lvChecks.Items.Clear();
+			lvChecks.Groups.Clear();
+			lvChecks.ShowGroups = true;
+			foreach (var c in r.Checks)
+				lvChecks.Items.Add(new ListViewItem(new[] { c.Id, c.Group, CheckStatusText(c.Status), Plain(c.Summary) }) { Tag = c, ToolTipText = c.Description, Group = GroupFor(lvChecks, c.Group) });
+			lvChecks.EndUpdate();
+		}
+
+		// The stage list reads as a tree: the interface (when two passes were
+		// made), then the phase of the transaction the stage belongs to.
+		public static string StageGroup(string stageName)
+		{
+			string iface = "", name = stageName;
+			int dot = stageName.IndexOf(" · ", StringComparison.Ordinal);
+			if (dot > 0) { iface = stageName.Substring(0, dot); name = stageName.Substring(dot + 3); }
+			string key = name.Split(" (")[0].Split(" with ")[0];
+			string phase = key switch
+			{
+				"Reset and ATR" or "Application selection" or "Transaction log" or "GPO and records" or "GET DATA" or "Cardholder data" or "Processing restrictions" => "Card read",
+				"Offline data authentication" or "Dynamic data authentication" or "Combined DDA/AC" => "Offline data authentication",
+				"Terminal risk management" or "Terminal action analysis" or "Cardholder verification" => "Terminal decisions",
+				_ => "Transaction with the issuer"
+			};
+			return iface.Length > 0 ? $"{iface} · {phase}" : phase;
+		}
+
+		private static ListViewGroup GroupFor(ListView lv, string name)
+		{
+			foreach (ListViewGroup g in lv.Groups) if (g.Header == name) return g;
+			var ng = new ListViewGroup(name, name);
+			lv.Groups.Add(ng);
+			return ng;
+		}
+		public IEnumerable<string> StageGroups => lvStages.Groups.Cast<ListViewGroup>().Select(g => g.Header);
+
+		public static string ChecksSummary(CardReadResult r)
+		{
+			if (r.Checks.Count == 0) return "No validation checks: the card was not read far enough.";
+			int pass = r.Checks.Count(c => c.Status == PvtStatus.Pass), fail = r.Checks.Count(c => c.Status == PvtStatus.Fail), warn = r.Checks.Count(c => c.Status == PvtStatus.Warn), na = r.Checks.Count(c => c.Status == PvtStatus.NotApplicable);
+			return $"{r.Checks.Count} validation checks: {pass} passed, {fail} failed, {warn} with observations, {na} not applicable. Select a check for its findings.";
+		}
+
+		private void ShowResultsView(int index)
+		{
+			_resultsView = index;
+			lvStages.Visible = index == 0;
+			lvChecks.Visible = index == 1;
+			if (index == 1) { lblStageDetail.Text = _last != null ? ChecksSummary(_last) : ""; lblStageDetail.ForeColor = UiKit.TextPrimary; if (lvChecks.SelectedItems.Count > 0) CheckSelected(); }
+			else { lblStageDetail.Text = "Select a stage to read its full result; the APDU trace jumps to it."; lblStageDetail.ForeColor = UiKit.TextPrimary; if (lvStages.SelectedItems.Count > 0) StageSelected(); }
+		}
+
+		public void SelectResultsView(int index) => selectResultsView(index);
+
+		private static string Plain(string line) => line.Length > 2 && line[1] == ' ' && line[0] is '✔' or '✘' or '!' or '•' ? line.Substring(2) : line;
+		public static string CheckStatusText(PvtStatus s) => s switch { PvtStatus.Pass => "PASS", PvtStatus.Fail => "FAIL", PvtStatus.Warn => "OBSERVATION", _ => "N/A" };
+		public static StageStatus AsStage(PvtStatus s) => s switch { PvtStatus.Pass => StageStatus.Pass, PvtStatus.Fail => StageStatus.Fail, PvtStatus.Warn => StageStatus.Warn, _ => StageStatus.NotRun };
+
+		private void CheckSelected()
+		{
+			if (lvChecks.SelectedItems.Count == 0 || lvChecks.SelectedItems[0].Tag is not PvtCheck c) return;
+			lblStageDetail.Text = $"{c.Id} — {c.Description}: {CheckStatusText(c.Status)}" + Environment.NewLine + string.Join("   ", c.Lines.Take(3)) + (c.Lines.Count > 3 ? $"   … {c.Lines.Count - 3} more in the report" : "");
+			lblStageDetail.ForeColor = c.Status is PvtStatus.Fail or PvtStatus.Warn ? StatusColor(AsStage(c.Status)) : UiKit.TextPrimary;
+		}
+
+		// The banner: a glyph for the eye, the plain text for tests and the report.
+		private string _verdictText = "";
+		private StageStatus _verdictStatus = StageStatus.Info;
+		private void SetVerdict(string text, StageStatus status)
+		{
+			_verdictText = text; _verdictStatus = status;
+			string glyph = status switch { StageStatus.Pass => "✔  ", StageStatus.Fail => "✖  ", StageStatus.Warn => "▲  ", _ => "●  " };
+			lblVerdict.Text = glyph + text;
+			lblVerdict.ForeColor = StatusColor(status);
+			lblVerdict.BackColor = StatusBack(status);
+			lblVerdict.AutoEllipsis = true;
+			_tips.SetToolTip(lblVerdict, text);
+		}
+
+		// Owner-drawn stage rows: zebra striping, bold stage names, the status
+		// as a coloured pill, the two GENERATE AC rows tinted, the selection framed.
+		private readonly ToolTip _tips = new() { AutoPopDelay = 30000, InitialDelay = 300 };
+		private void StyleStageList() { StyleList(lvStages, 1, 2); StyleList(lvChecks, 2, 3); }
+
+		private void StyleList(ListView lvStages, int statusColumn, int resultColumn)
+		{
+			lvStages.DrawColumnHeader += (s, e) =>
+			{
+				using var b = new SolidBrush(Color.FromArgb(243, 245, 249)); e.Graphics.FillRectangle(b, e.Bounds);
+				using var p = new Pen(UiKit.BorderSubtle); e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+				TextRenderer.DrawText(e.Graphics, e.Header!.Text, new Font("Segoe UI Semibold", 9f, FontStyle.Bold), new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height), UiKit.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+			};
+			lvStages.DrawItem += (s, e) => { };
+			lvStages.DrawSubItem += (s, e) =>
+			{
+				StageStatus status; bool genAc;
+				if (e.Item.Tag is StageResult st) { status = st.Status; genAc = st.Name.Contains("GENERATE AC"); }
+				else if (e.Item.Tag is PvtCheck pc) { status = AsStage(pc.Status); genAc = false; }
+				else { e.DrawDefault = true; return; }
+				bool selected = e.Item.Selected;
+				Color back = selected ? UiKit.SelectionBg : genAc ? Color.FromArgb(247, 250, 255) : e.ItemIndex % 2 == 1 ? Color.FromArgb(250, 251, 253) : Color.White;
+				using (var b = new SolidBrush(back)) e.Graphics.FillRectangle(b, e.Bounds);
+				if (selected && e.ColumnIndex == 0)
+					using (var b = new SolidBrush(UiKit.Primary)) e.Graphics.FillRectangle(b, e.Bounds.X, e.Bounds.Y, 3, e.Bounds.Height);
+				var textRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
+				if (e.ColumnIndex == statusColumn)
+				{
+					var size = TextRenderer.MeasureText(e.SubItem!.Text, new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold));
+					var pill = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + (e.Bounds.Height - 18) / 2, Math.Min(e.Bounds.Width - 12, size.Width + 14), 18);
+					using var path = UiKit.Rounded(pill, 9);
+					e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+					using (var b = new SolidBrush(StatusBack(status))) e.Graphics.FillPath(b, path);
+					TextRenderer.DrawText(e.Graphics, e.SubItem.Text, new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold), pill, StatusColor(status), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+					return;
+				}
+				var font = e.ColumnIndex == 0 ? new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold) : lvStages.Font;
+				var color = e.ColumnIndex == resultColumn && status == StageStatus.Fail ? StatusColor(StageStatus.Fail) : e.Item.Tag is PvtCheck { Status: PvtStatus.NotApplicable } ? UiKit.TextSecondary : UiKit.TextPrimary;
+				TextRenderer.DrawText(e.Graphics, e.SubItem!.Text, font, textRect, color, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+			};
+		}
+
+		// One line that says what happened, coloured like the worst stage that matters.
+		private static (string Text, StageStatus Status) Verdict(CardReadResult r, LiveTransactionResult? txn)
+		{
+			if (r.Aid.Length == 0) return ("READ FAILED — " + (r.Warnings.LastOrDefault() ?? "no application selected"), StageStatus.Fail);
+			if (txn is { OdaOnly: true })
+			{
+				var odaStages = r.Stages.Where(s => s.Name.StartsWith("Offline data authentication") || s.Name.StartsWith("Dynamic data authentication") || s.Name.StartsWith("Combined DDA/AC")).ToList();
+				var done = odaStages.Where(s => s.Status is StageStatus.Pass or StageStatus.Fail).ToList();
+				bool anyFail = r.Stages.Any(s => s.Status == StageStatus.Fail);
+				string what = string.Join(", ", odaStages.Select(s => $"{s.Name.Replace("Offline data authentication", "certificates").Replace("Dynamic data authentication", "DDA").Replace("Combined DDA/AC (CDA)", "CDA")} {(s.Status == StageStatus.Pass ? "passed" : s.Status == StageStatus.Fail ? "FAILED" : "not run")}"));
+				return (anyFail ? "ODA FAILED — " + what : done.Count == 0 ? "ODA NOT POSSIBLE — " + what : "ODA PASSED — " + what, anyFail ? StageStatus.Fail : done.Count == 0 ? StageStatus.Warn : StageStatus.Pass);
+			}
+			if (txn == null)
+			{
+				var failed = r.Stages.Where(s => s.Status == StageStatus.Fail).ToList();
+				string oda = r.OdaVerified == true ? "certificates verified" : r.OdaVerified == false ? "certificate chain FAILED" : "certificates not checked";
+				if (failed.Count > 0)
+					return ($"CARD READ WITH ERRORS — {string.Join("; ", failed.Select(s => s.Name == "Cardholder data" ? s.Summary : s.Name + ": " + s.Summary))}", StageStatus.Fail);
+				return ($"CARD READ — {r.Records.Count} records, {oda}", r.OdaVerified == false ? StageStatus.Fail : StageStatus.Info);
+			}
+			// A transaction: the verdict follows the stages, the same rule the report
+			// applies (one failed stage fails the card), so banner and report agree.
+			// With two interfaces the names carry a prefix; the key is what follows it.
+			static string Key(string name) { int d = name.IndexOf(" · ", StringComparison.Ordinal); string n = d > 0 ? name.Substring(d + 3) : name; return n.Split(" (")[0].Split(" with ")[0]; }
+			var failedStages = r.Stages.Where(s => s.Status == StageStatus.Fail).ToList();
+			if (failedStages.Count > 0)
+				return ("TRANSACTION FAILED — " + string.Join("; ", failedStages.Select(s => $"{s.Name}: {s.Summary}")), StageStatus.Fail);
+			var parts = new List<string>();
+			bool Has(string key, StageStatus st) => r.Stages.Any(s => Key(s.Name) == key && s.Status == st);
+			bool Any(string key) => r.Stages.Any(s => Key(s.Name) == key);
+			if (Has("Cryptogram validation", StageStatus.Pass)) parts.Add("ARQC verified");
+			if (Has("Issuer authentication", StageStatus.Pass)) parts.Add("ARPC accepted"); else if (r.Stages.Any(s => Key(s.Name) == "Issuer authentication" && s.Status == StageStatus.Info && s.Summary.Contains("tag 91"))) parts.Add("ARPC sent in tag 91");
+			if (Has("Second GENERATE AC", StageStatus.Pass)) parts.Add("TC verified");
+			if (r.Stages.Any(s => s.Name.Contains("First GENERATE AC (in GPO)") && s.Status == StageStatus.Pass)) parts.Add("contactless completed in the GPO");
+			if (r.Stages.Any(s => s.Name.Contains("with CDA") && s.Status == StageStatus.Pass)) parts.Add("CDA passed");
+			if (r.Stages.Any(s => s.Name.Contains("(fDDA)") && s.Status == StageStatus.Pass)) parts.Add("fDDA passed");
+			if (Has("Dynamic data authentication", StageStatus.Pass)) parts.Add("DDA passed");
+			if (Has("Issuer script", StageStatus.Pass)) parts.Add("script accepted");
+			bool declined = r.Stages.Any(s => Key(s.Name) == "First GENERATE AC" && s.Status == StageStatus.Warn && s.Summary.Contains("AAC"));
+			if (declined) return ("DECLINED OFFLINE — the card returned an AAC on the first GENERATE AC" + (parts.Count > 0 ? "; " + string.Join(", ", parts) : ""), StageStatus.Warn);
+			if (Any("First GENERATE AC") && Has("First GENERATE AC", StageStatus.Pass) && r.Stages.Any(s => Key(s.Name) == "First GENERATE AC" && s.Summary.Contains("returned TC"))) parts.Insert(0, "approved offline with a TC");
+			string approved = parts.Count > 0 ? string.Join(", ", parts.Distinct()) : "all planned steps completed";
+			return ("TRANSACTION APPROVED — " + approved, StageStatus.Pass);
+		}
+
+		private static string StatusText(StageStatus s) => s switch
+		{
+			StageStatus.Pass => "PASS", StageStatus.Fail => "FAIL", StageStatus.Warn => "WARN", StageStatus.Info => "INFO", _ => "NOT RUN"
+		};
+
+		private static Color StatusColor(StageStatus s) => s switch
+		{
+			StageStatus.Pass => Color.FromArgb(20, 110, 50),
+			StageStatus.Fail => Color.FromArgb(160, 30, 30),
+			StageStatus.Warn => Color.FromArgb(130, 80, 0),
+			StageStatus.Info => Color.FromArgb(14, 76, 146),
+			_ => Color.FromArgb(91, 101, 119)
+		};
+
+		private static Color StatusBack(StageStatus s) => s switch
+		{
+			StageStatus.Pass => Color.FromArgb(209, 242, 220),
+			StageStatus.Fail => Color.FromArgb(252, 215, 215),
+			StageStatus.Warn => Color.FromArgb(255, 243, 205),
+			StageStatus.Info => Color.FromArgb(226, 236, 250),
+			_ => Color.FromArgb(232, 236, 242)
+		};
+
+		// Clicking a stage scrolls the APDU trace to its section.
+		private void StageSelected()
+		{
+			if (lvStages.SelectedItems.Count == 0 || lvStages.SelectedItems[0].Tag is not StageResult s) return;
+			lblStageDetail.Text = $"{s.Name} — {StatusText(s.Status)}: {s.Summary}";
+			lblStageDetail.ForeColor = s.Status is StageStatus.Fail or StageStatus.Warn ? StatusColor(s.Status) : UiKit.TextPrimary;
+			if (s.Evidence.Count == 0) return;
+			int at = txtTrace.Text.IndexOf(s.Evidence[0], StringComparison.Ordinal);
+			if (at < 0) return;
+			txtTrace.Select(at, 0);
+			txtTrace.ScrollToCaret();
+		}
+
+		private void Clear()
+		{
+			_last = null;
+			txtTrace.Clear();
+			lvStages.Items.Clear();
+			lvChecks.Items.Clear();
+			_verdictText = "";
+			lblVerdict.Text = "No card read yet";
+			lblVerdict.ForeColor = UiKit.TextSecondary;
+			lblVerdict.BackColor = UiKit.DisabledBg;
+			lblStageDetail.Text = "";
+			cboAid.Items.Clear();
+			cboAid.Items.Add(AutoAid);
+			cboAid.SelectedIndex = 0;
+			cardFace.Show(null);
+			btnToParser.Enabled = btnReport.Enabled = false;
+			_lastTxn = null;
+			lblStatus.Text = "";
+			ShowSavedPath("");
+		}
+	}
+}

@@ -38,7 +38,7 @@ namespace TLV_Parser
 			string pan       = (txtPan.Text       ?? "").Trim();
 			string panSeq    = (txtPanSeq.Text    ?? "").Trim();
 			string imkKey    = (txtImkKey.Text    ?? "").Trim().ToUpperInvariant();
-			string data8000  = (txt8000Data.Text  ?? "").Trim().ToUpperInvariant();
+			string data8000  = System.Text.RegularExpressions.Regex.Replace(txt8000Data.Text ?? "", @"\s+", "").ToUpperInvariant();
 
 			txtResult.Clear();
 			txtResult.SuspendLayout();

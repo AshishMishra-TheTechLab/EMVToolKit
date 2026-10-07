@@ -1,0 +1,39 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "render/1.0.0": {
+        "dependencies": {
+          "TLV_Parser": "1.1.2466.756"
+        },
+        "runtime": {
+          "render.dll": {}
+        }
+      },
+      "TLV_Parser/1.1.2466.756": {
+        "runtime": {
+          "TLV_Parser.dll": {
+            "assemblyVersion": "1.1.2466.756",
+            "fileVersion": "1.1.2466.756"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "render/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "TLV_Parser/1.1.2466.756": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

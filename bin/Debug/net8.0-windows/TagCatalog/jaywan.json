@@ -1,0 +1,12 @@
+{
+  "_note": "Jaywan (RID A000000912): qSPARC / RuPay-derived applet. Proprietary tags seen on cards and in MI Tool traces.",
+  "tags": [
+    { "tag": "9F4D", "name": "Log Entry" },
+    { "tag": "DF13", "name": "Application Control" },
+    { "tag": "DF16", "name": "Service ID" },
+    { "tag": "DF34", "name": "Card CVM Limit" },
+    { "tag": "DF3A", "name": "Additional Terminal Capabilities Extension" },
+    { "tag": "DF3B", "name": "Application Usage Control Extension" },
+    { "tag": "DF49", "name": "ICC Unpredictable Number (PRMicc)" }
+  ]
+}
