@@ -5,6 +5,7 @@
     { "name": "Maal",       "rid": "A000000941", "catalog": "maal.json" },
     { "name": "Jaywan",     "rid": "A000000912", "catalog": "jaywan.json" },
     { "name": "Himyan",     "rid": "A000000884", "catalog": "himyan.json" },
-    { "name": "UnionPay",   "rid": "A000000333", "catalog": "unionpay.json" }
+    { "name": "UnionPay",   "rid": "A000000333", "catalog": "unionpay.json" },
+    { "name": "CPACE",      "rid": "",           "catalog": "cpace.json" }
   ]
 }

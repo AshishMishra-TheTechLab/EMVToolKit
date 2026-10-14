@@ -25,6 +25,10 @@ namespace TLV_Parser
 		public bool IssuerAuthentication = true;  // send the ARPC (EXTERNAL AUTHENTICATE or tag 91) before the second GENERATE AC
 		public bool SecondGenerateAc = true;      // false: stop after the first GENERATE AC and its validation
 		public MagstripeInput? Magstripe;         // stripe data typed by the operator for the magnetic-stripe test cases
+		public string Cvk = "";                   // card verification key (32 hex) for the CVV / CVC tests
+		public int? ChipCvvOffset;                // 1-based position of the iCVV in the chip's track 2 discretionary data (key profile's CVC offset)
+		public string Pvk = "", PvvPin = "";      // PIN verification key and the card's PIN, for the PVV tests (the PIN never reaches the report)
+		public string Cvv2 = "";                  // the CVV2 / CVC2 printed on the card, for the CVV2 test
 	}
 
 	// Track 1 and track 2 as read from the magnetic stripe, and where the
@@ -62,7 +66,7 @@ namespace TLV_Parser
 		public static LiveTransactionResult Run(ICardTransport card, ReadOptions readOpt, LiveTransactionOptions keys, TagCatalog? catalog = null)
 		{
 			catalog ??= TagCatalog.Current;
-			readOpt.Ttq = EmvCardReader.TtqWithOda(readOpt.Ttq, keys.Oda != OdaChoice.None);   // fDDA only when ODA is planned
+			readOpt.Ttq = EmvCardReader.TtqWithOda(readOpt.Ttq, false);   // a transaction never asks for fDDA; it belongs to the ODA-only run (first GENERATE AC unticked)
 			var result = new LiveTransactionResult();
 			try { return RunCore(card, readOpt, keys, catalog, result); }
 			finally { if (result.Read.Image != null) EmvCardReader.RunChecks(result.Read, result, catalog, keys); }
@@ -417,7 +421,9 @@ namespace TLV_Parser
 
 			// fDDA: the signature in 9F4B covers the terminal's dynamic data
 			// (UN, amount, currency) and the card's 9F69.
-			bool fdda = ac.Sdad.Length > 0;
+			// fDDA is not part of a transaction run: a signature the card returns anyway is not verified.
+			if (ac.Sdad.Length > 0) r.Trace.Add("9F4B in the GPO response: fDDA is not checked in a transaction run (run offline data authentication on its own to check it).");
+			bool fdda = false;
 			string acHex = ac.Ac;
 			bool aipDdaCl = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x20) != 0;
 			if (fdda && !aipDdaCl)
@@ -436,7 +442,7 @@ namespace TLV_Parser
 					var fd = VerifyFdda(r, img, readOpt, ac, out string keyNote);
 					result.CdaRequested = true; result.CdaVerified1 = fd.Verified;
 					r.Stage("Dynamic data authentication (fDDA)", fd.Verified ? StageStatus.Pass : StageStatus.Fail,
-						fd.Verified ? $"fDDA passed: signature recovered with {keyNote}, ICC dynamic number {fd.IccDynamicNumber}" : "fDDA FAILED: " + string.Join(" ", fd.Problems) + " " + keyNote, "CONTACTLESS COMPLETION (GPO)");
+						fd.Verified ? $"fDDA passed: signature recovered with {keyNote}, ICC dynamic number {fd.IccDynamicNumber}" : FddaFailure(fd, keyNote), "CONTACTLESS COMPLETION (GPO)");
 				}
 			}
 			result.Cid1 = ac.Cid; result.Atc = ac.Atc; result.Arqc = acHex; result.Iad1 = ac.Iad;
@@ -524,7 +530,7 @@ namespace TLV_Parser
 				{
 					var fd = VerifyFdda(r, img, readOpt, ac, out string keyNote);
 					result.CdaRequested = true; result.CdaVerified1 = fd.Verified;
-					r.Stage("Dynamic data authentication (fDDA)", fd.Verified ? StageStatus.Pass : StageStatus.Fail, fd.Verified ? $"fDDA signature in the GPO response verified with {keyNote}" : "fDDA FAILED: " + string.Join(" ", fd.Problems) + " " + keyNote, "ODA PLAN");
+					r.Stage("Dynamic data authentication (fDDA)", fd.Verified ? StageStatus.Pass : StageStatus.Fail, fd.Verified ? $"fDDA signature in the GPO response verified with {keyNote}" : FddaFailure(fd, keyNote), "ODA PLAN");
 				}
 				else r.Stage("Dynamic data authentication (fDDA)", StageStatus.NotRun, ac.Sdad.Length == 0 ? "The GPO response carried no fDDA signature" : "ICC key not recovered");
 				result.Completed = true;
@@ -583,11 +589,21 @@ namespace TLV_Parser
 		// interface card may carry one ICC certificate per interface; when the
 		// key the read recovered first does not open the signature, every other
 		// ICC certificate on the card is tried and the one that works is named.
+		// One readable sentence for a failed fDDA, whatever the cause.
+		private static string FddaFailure(EmvCertificates.SdadCheck fd, string keyNote)
+		{
+			if (fd.Problems.Any(p => p.StartsWith("Not signed")))
+				return $"fDDA FAILED: the 9F4B signature does not open with {keyNote}. The card signed with a key that is not the one certified in its records.";
+			if (fd.Problems.Any(p => p.StartsWith("Hash")))
+				return $"fDDA FAILED: the signature opens with {keyNote} but its hash does not match the terminal data (UN, amount, currency, 9F69).";
+			return "fDDA FAILED: " + string.Join(" ", fd.Problems.Select(p => p.TrimEnd('.') + "."));
+		}
+
 		private static EmvCertificates.SdadCheck VerifyFdda(CardReadResult r, CardImage img, ReadOptions readOpt, AcResponse ac, out string keyNote)
 		{
 			string card9F69 = Ber.Find(r.GpoResponse, "9F69") ?? img.First("9F69") ?? "";
 			string dyn = r.Un + readOpt.Amount + readOpt.Currency + card9F69;
-			var fd = EmvCertificates.VerifyDda(r.IccKey!, ac.Sdad, dyn);
+			var fd = EmvCertificates.VerifyDda(r.IccKey!, ac.Sdad, dyn, fdda: true);
 			keyNote = $"the ICC key from the first 9F46 ({r.IccKey!.Bytes * 8}-bit)";
 			if (!fd.Verified && r.IssuerKey != null)
 			{
@@ -597,7 +613,7 @@ namespace TLV_Parser
 					string exp = img.Tags.FirstOrDefault(t => t.Tag == "9F47" && t.Dgi == occ.Dgi)?.Value ?? img.First("9F47") ?? "03";
 					var cert = EmvCertificates.VerifyIccCert(r.IssuerKey, occ.Value, rem, exp, "", img.PanDigits ?? "");
 					if (cert.Key == null || cert.Key.ModulusHex == r.IccKey.ModulusHex) continue;
-					var alt = EmvCertificates.VerifyDda(cert.Key, ac.Sdad, dyn);
+					var alt = EmvCertificates.VerifyDda(cert.Key, ac.Sdad, dyn, fdda: true);
 					if (alt.Lines.Any(l => l.Contains("header 6A")))
 					{
 						r.Trace.Add($"  The first ICC key does not open the fDDA signature; the ICC certificate in {(occ.Dgi.Length > 0 ? "DGI " + occ.Dgi : "another record")} does.");
@@ -606,8 +622,7 @@ namespace TLV_Parser
 					}
 				}
 			}
-			if (!fd.Verified && fd.Problems.Any(p => p.StartsWith("Not signed")))
-				keyNote += "; the recovered block is not a signature, so the card signed with a key other than the one certified in the records read (or the 9F4B is not an fDDA signature)";
+
 			r.Trace.Add($"[fDDA signature 9F4B] {(fd.Verified ? "VERIFIED" : "FAILED")} over UN {r.Un} || amount {readOpt.Amount} || currency {readOpt.Currency} || 9F69 {(card9F69.Length > 0 ? card9F69 : "(absent)")} with {keyNote}");
 			r.Trace.AddRange(fd.Lines.Select(l => "  " + l));
 			r.Trace.AddRange(fd.Problems.Select(p => "  ! " + p));
@@ -641,6 +656,7 @@ namespace TLV_Parser
 		{
 			var m = CertificationForm.MethodForScheme(scheme);
 			if (iad.Length >= 4 && iad.StartsWith("0F", StringComparison.OrdinalIgnoreCase) && (iad[2] is 'A' or 'B' or 'a' or 'b')) return EmvCrypto.AcMethod.EmvCsk;
+			if (IadDecoder.IsUics(iad, scheme)) return EmvCrypto.AcMethod.UnionPay;
 			if (m is EmvCrypto.AcMethod.VisaCvn18 or EmvCrypto.AcMethod.VisaCvn10 && iad.Length >= 4 && iad.StartsWith("06"))
 				m = iad.Substring(2, 2) == "0A" ? EmvCrypto.AcMethod.VisaCvn10 : EmvCrypto.AcMethod.VisaCvn18;
 			return m;
@@ -695,13 +711,13 @@ namespace TLV_Parser
 		{
 			var tails = Tails(ac.Iad).ToList();
 			if (fixedTail != null) tails = tails.Where(t => fixedTail.StartsWith(t.Name)).ToList();
-			string preferredTail = primary switch { EmvCrypto.AcMethod.VisaCvn10 => "CVR (4 bytes)", EmvCrypto.AcMethod.MChip => "CVR (6 bytes)", _ => "IAD" };
+			string preferredTail = primary switch { EmvCrypto.AcMethod.VisaCvn10 or EmvCrypto.AcMethod.UnionPay => "CVR (4 bytes)", EmvCrypto.AcMethod.MChip => "CVR (6 bytes)", _ => "IAD" };
 
 			// Which terminal data: the whole DOL data, or the M/Chip minimum set.
 			var dataSets = new List<(string Name, string Data)> { ("full DOL data", dol.Data) };
-			if (MinimumSetData(dol, previousDol) is { } minimum && minimum != dol.Data) dataSets.Add(("M/Chip minimum set", minimum));
-			if (primary == EmvCrypto.AcMethod.MChip) dataSets.Reverse();
-			if (fixedTail != null && fixedTail.Contains("minimum set")) dataSets = dataSets.Where(d => d.Name == "M/Chip minimum set").ToList();
+			if (MinimumSetData(dol, previousDol) is { } minimum && minimum != dol.Data) dataSets.Add(("EMV minimum set", minimum));
+			if (primary is EmvCrypto.AcMethod.MChip or EmvCrypto.AcMethod.UnionPay) dataSets.Reverse();   // both MAC the EMV minimum set
+			if (fixedTail != null && fixedTail.Contains("minimum set")) dataSets = dataSets.Where(d => d.Name == "EMV minimum set").ToList();
 
 			var order = new[] { primary }.Concat(Enum.GetValues<EmvCrypto.AcMethod>().Where(x => x != primary));
 			bool first = true;
@@ -724,7 +740,7 @@ namespace TLV_Parser
 							{
 								r.Trace.Add($"  MAC input used = {input}");
 								r.Trace.Add($"  SK-AC = {key}");
-								string tail = t.Name + (ds.Name == "full DOL data" ? "" : " (M/Chip minimum set)") + (pad2 == defaultPad2 ? "" : $", padding method {(pad2 ? 2 : 1)}");
+								string tail = t.Name + (ds.Name == "full DOL data" ? "" : " (minimum set)") + (pad2 == defaultPad2 ? "" : $", padding method {(pad2 ? 2 : 1)}");
 								return (m, tail);
 							}
 						}

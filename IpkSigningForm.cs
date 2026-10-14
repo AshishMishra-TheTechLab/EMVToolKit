@@ -60,7 +60,7 @@ namespace TLV_Parser
 			string ext  = Path.GetExtension(path).ToLowerInvariant();
 			if (Array.IndexOf(AllowedExtensions, ext) < 0)
 			{
-				MessageBox.Show(
+				Msg.Show(
 					"Only .inp, .sip, or .bin files are allowed.",
 					"Unsupported File Type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				return;
@@ -88,7 +88,7 @@ namespace TLV_Parser
 		{
 			if (!TryValidate(out var inputs, out string error))
 			{
-				MessageBox.Show(error, "Validation Failed",
+				Msg.Show(error, "Validation Failed",
 					MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				return;
 			}
@@ -96,7 +96,7 @@ namespace TLV_Parser
 			// Only Visa is implemented — mirror CaCreatorForm's "not implemented" pattern.
 			if (!string.Equals(inputs.Scheme, "Visa", StringComparison.OrdinalIgnoreCase))
 			{
-				MessageBox.Show(
+				Msg.Show(
 					$"IPK signing for \"{inputs.Scheme}\" is not implemented yet.\n" +
 					"Only Visa is currently supported.",
 					"Not Implemented", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -131,7 +131,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show($"IPK signing failed:\n\n{ex.Message}",
+				Msg.Show($"IPK signing failed:\n\n{ex.Message}",
 					"Sign Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 			finally
@@ -169,7 +169,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show($"Could not write signed IPK file:\n\n{ex.Message}",
+				Msg.Show($"Could not write signed IPK file:\n\n{ex.Message}",
 					"Save Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}

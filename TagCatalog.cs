@@ -43,6 +43,27 @@ namespace TLV_Parser
 		// Null when the file loaded cleanly; otherwise why it did not.
 		public string? LoadError { get; init; }
 
+		// The scheme definition used by the reader and the scheme test cases:
+		// the AIDs to try when a card has no directory, the IAD layout the
+		// scheme uses, the data elements required (a missing one fails) or
+		// recommended (a missing one is an observation) on each interface,
+		// and the proprietary objects to fetch with GET DATA.
+		public IReadOnlyList<string> Aids { get; init; } = Array.Empty<string>();
+		public IReadOnlyList<string> IadPrefixes { get; init; } = Array.Empty<string>();
+		public IReadOnlyList<int> IadLengths { get; init; } = Array.Empty<int>();
+		public IReadOnlyList<string> RequiredContact { get; init; } = Array.Empty<string>();
+		public IReadOnlyList<string> RequiredContactless { get; init; } = Array.Empty<string>();
+		public IReadOnlyList<string> RecommendedContact { get; init; } = Array.Empty<string>();
+		public IReadOnlyList<string> RecommendedContactless { get; init; } = Array.Empty<string>();
+		public IReadOnlyList<string> GetData { get; init; } = Array.Empty<string>();
+		public string Note { get; init; } = "";
+		public bool IsUser { get; init; }            // defined in the user's own scheme folder
+		public string FilePath { get; init; } = "";
+
+		public bool Matches(string aid) =>
+			(Rid.Length > 0 && aid.StartsWith(Rid, StringComparison.OrdinalIgnoreCase)) ||
+			Aids.Any(a => aid.StartsWith(a, StringComparison.OrdinalIgnoreCase));
+
 		public override string ToString() => Name;
 	}
 
@@ -64,7 +85,13 @@ namespace TLV_Parser
 		public static TagCatalog Current => _current ??= Load(DefaultDirectory);
 		public static string DefaultDirectory =>
 			Path.Combine(AppContext.BaseDirectory, "TagCatalog");
-		public static void Reload() => _current = Load(DefaultDirectory);
+		// Schemes the user adds or edits: one JSON file each, same format as the
+		// shipped files plus "name" and "rid". A user file with the name of a
+		// shipped scheme replaces it.
+		public static string UserDirectory { get; set; } =
+			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TLV_Parser", "schemes");
+		public static void Reload() { _current = Load(DefaultDirectory); Reloaded?.Invoke(); }
+		public static event Action? Reloaded;   // the Schemes screen saved: screens refresh their scheme lists
 
 		private TagCatalog(string directory,
 						   IReadOnlyDictionary<string, TagEntry> common,
@@ -87,20 +114,75 @@ namespace TLV_Parser
 
 			var schemes = new List<SchemeCatalog>();
 			foreach (var (name, rid, file) in ReadSchemeBindings(schemesJsonPath))
+				schemes.Add(LoadScheme(Path.Combine(directory, file), name, rid, file, isUser: false));
+
+			// The user's own schemes: added, or replacing a shipped one by name.
+			try
 			{
-				string path = Path.Combine(directory, file);
-				var tags = LoadTagFile(path, name, out string? err);
-				schemes.Add(new SchemeCatalog
-				{
-					Name = name,
-					Rid = rid,
-					File = file,
-					Tags = tags,
-					LoadError = err
-				});
+				if (System.IO.Directory.Exists(UserDirectory))
+					foreach (var path in System.IO.Directory.GetFiles(UserDirectory, "*.json").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+					{
+						var (uname, urid) = ReadNameRid(path);
+						if (uname.Length == 0) continue;
+						var user = LoadScheme(path, uname, urid, Path.GetFileName(path), isUser: true);
+						int at = schemes.FindIndex(s => s.Name.Equals(uname, StringComparison.OrdinalIgnoreCase));
+						if (at >= 0) schemes[at] = user; else schemes.Add(user);
+					}
 			}
+			catch { /* a broken user folder never stops the tool */ }
 
 			return new TagCatalog(directory, common, schemes, commonErr);
+		}
+
+		private static SchemeCatalog LoadScheme(string path, string name, string rid, string file, bool isUser)
+		{
+			var tags = LoadTagFile(path, name, out string? err);
+			var aids = new List<string>(); var pre = new List<string>(); var lens = new List<int>();
+			var reqC = new List<string>(); var reqCl = new List<string>(); var recC = new List<string>(); var recCl = new List<string>(); var gd = new List<string>();
+			string note = "";
+			try
+			{
+				if (File.Exists(path))
+				{
+					using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+					var root = doc.RootElement;
+					static void Strings(JsonElement el, string prop, List<string> into)
+					{
+						if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var a) && a.ValueKind == JsonValueKind.Array)
+							foreach (var x in a.EnumerateArray()) if (x.GetString() is { Length: > 0 } v) into.Add(v.Trim().ToUpperInvariant());
+					}
+					Strings(root, "aids", aids);
+					Strings(root, "getData", gd);
+					if (root.TryGetProperty("iad", out var iad))
+					{
+						Strings(iad, "prefixes", pre);
+						if (iad.TryGetProperty("lengths", out var l) && l.ValueKind == JsonValueKind.Array) foreach (var x in l.EnumerateArray()) if (x.TryGetInt32(out int n)) lens.Add(n);
+					}
+					if (root.TryGetProperty("required", out var req)) { Strings(req, "contact", reqC); Strings(req, "contactless", reqCl); }
+					if (root.TryGetProperty("recommended", out var rec)) { Strings(rec, "contact", recC); Strings(rec, "contactless", recCl); }
+					if (root.TryGetProperty("_note", out var n2)) note = n2.GetString() ?? "";
+				}
+			}
+			catch (Exception ex) { err ??= $"Could not read the scheme definition in {path}: {ex.Message}"; }
+			if (tags.Count == 0 && err != null && err.Contains("no \"tags\" array")) err = null;   // a definition with no proprietary tags is fine
+			return new SchemeCatalog
+			{
+				Name = name, Rid = rid, File = file, Tags = tags, LoadError = err, FilePath = path, IsUser = isUser, Note = note,
+				Aids = aids, IadPrefixes = pre, IadLengths = lens, RequiredContact = reqC, RequiredContactless = reqCl,
+				RecommendedContact = recC, RecommendedContactless = recCl, GetData = gd
+			};
+		}
+
+		private static (string Name, string Rid) ReadNameRid(string path)
+		{
+			try
+			{
+				using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+				string n = doc.RootElement.TryGetProperty("name", out var a) ? a.GetString() ?? "" : "";
+				string r = doc.RootElement.TryGetProperty("rid", out var b) ? (b.GetString() ?? "").Trim().ToUpperInvariant() : "";
+				return (n.Trim(), r);
+			}
+			catch { return ("", ""); }
 		}
 
 		private static IEnumerable<(string Name, string Rid, string File)> ReadSchemeBindings(string schemesJsonPath)
@@ -200,9 +282,13 @@ namespace TLV_Parser
 		{
 			if (string.IsNullOrWhiteSpace(aidHex)) return null;
 			string aid = aidHex.Trim().ToUpperInvariant();
+			// A listed AID beats a RID prefix, and the longest match wins.
 			return Schemes
-				.Where(s => s.Rid.Length > 0 && aid.StartsWith(s.Rid, StringComparison.OrdinalIgnoreCase))
-				.OrderByDescending(s => s.Rid.Length)
+				.Select(s => (s, len: Math.Max(s.Aids.Where(a => aid.StartsWith(a, StringComparison.OrdinalIgnoreCase)).Select(a => a.Length + 100).DefaultIfEmpty(0).Max(),
+				                              s.Rid.Length > 0 && aid.StartsWith(s.Rid, StringComparison.OrdinalIgnoreCase) ? s.Rid.Length : 0)))
+				.Where(x => x.len > 0)
+				.OrderByDescending(x => x.len)
+				.Select(x => x.s)
 				.FirstOrDefault();
 		}
 

@@ -19,9 +19,9 @@ namespace TLV_Parser
 		// TAC_DEFAULT (terminal action codes). 95 and 9F34 are not listed: the
 		// terminal stages compute them; add a line to force a value.
 		public const string DefaultTerminalData = "9F40=8365F200F0\r\nDF3A=0040000000\r\n9F33=20E0C8\r\n9F09=0002\r\n9F15=0000\r\n9F35=22\r\n9F1C=0000000000000000\r\nDF16=0000\r\nFLOOR=000000000000\r\nTAC_DENIAL=0010000000\r\nTAC_ONLINE=DC4004F800\r\nTAC_DEFAULT=DC4000A800";
-		private ComboBox cboReader, cboAid, cboArpc, cboScript, cboFirstAc, cboOda;
+		private ComboBox cboReader, cboAid, cboArpc, cboScript, cboFirstAc, cboOda, cboKeyProfile;
 		private Label lblOda, lblStageDetail;
-		private Button btnRefresh, btnRead, btnClear, btnToParser, btnReport, btnTransaction;
+		private Button btnRefresh, btnRead, btnClear, btnToParser, btnReport, btnTransaction, btnXemv;
 		private Control interfaceBar = null!;
 		private TextBox txtAmount, txtCountry, txtCurrency, txtImkAc, txtImkSmi, txtImkSmc, txtCsu, txtTerminal, txtPin;
 		private Label lblReader, lblAid, lblAmount, lblCountry, lblCurrency, lblStatus, lblImkAc, lblImkSmi, lblImkSmc, lblArpc, lblScript, lblCsu, lblTerminal, lblPin, lblFirstAc;
@@ -118,7 +118,19 @@ namespace TLV_Parser
 				UiKit.FieldBlock(lblCurrency, UiKit.InputShell(txtCurrency), null)));
 
 			UiKit.AddRow(stack, UiKit.Divider());
-			UiKit.AddRow(stack, Caption("ISSUER KEYS"));
+			// Caption with the key profile picker beside it (Screens > Issuer Keys keeps the profiles).
+			cboKeyProfile = UiKit.Dropdown();
+			var keysHead = new TableLayoutPanel { Dock = DockStyle.Top, Height = 40, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent, Margin = new Padding(0, 2, 0, 4) };
+			keysHead.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+			keysHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+			keysHead.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+			var keysCaption = Caption("ISSUER KEYS");
+			keysCaption.AutoSize = false; keysCaption.Dock = DockStyle.Fill; keysCaption.TextAlign = ContentAlignment.MiddleLeft; keysCaption.Margin = new Padding(0);
+			var profileShell = UiKit.ComboShell(cboKeyProfile);
+			profileShell.Dock = DockStyle.Fill;
+			keysHead.Controls.Add(keysCaption, 0, 0);
+			keysHead.Controls.Add(profileShell, 1, 0);
+			UiKit.AddRow(stack, keysHead);
 
 			// IMK-AC | IMK-SMI | IMK-SMC
 			txtImkAc = KeyField(); txtImkSmi = KeyField(); txtImkSmc = KeyField();
@@ -171,9 +183,10 @@ namespace TLV_Parser
 			btnClear = UiKit.GhostButton("Clear", 72, UiKit.Danger);
 			btnToParser = UiKit.GhostButton("To Parser", 100);
 			btnReport = UiKit.GhostButton("Report", 92);
-			btnClear.Width = 72; btnToParser.Width = 100; btnRead.Width = 110; btnTransaction.Width = 150;
-			btnToParser.Enabled = btnReport.Enabled = false;
-			UiKit.AddRow(stack, UiKit.ButtonRow(btnRead, btnTransaction, btnClear, btnToParser, btnReport));
+			btnXemv = UiKit.GhostButton("XEMV", 76);
+			btnClear.Width = 66; btnToParser.Width = 96; btnRead.Width = 106; btnTransaction.Width = 144; btnReport.Width = 84;
+			btnToParser.Enabled = btnReport.Enabled = btnXemv.Enabled = false;
+			UiKit.AddRow(stack, UiKit.ButtonRow(btnRead, btnTransaction, btnClear, btnToParser, btnXemv, btnReport));
 
 			UiKit.AddRow(stack, UiKit.Divider());
 
@@ -299,7 +312,7 @@ namespace TLV_Parser
 
 			// The full result of the selected row, since a row can only show one line.
 			layout.RowCount = 5;
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));   // room for a check's findings, one per line
 			lblStageDetail = new Label
 			{
 				Dock = DockStyle.Fill, AutoSize = false, Font = new Font("Segoe UI", 9.25f), ForeColor = UiKit.TextPrimary,

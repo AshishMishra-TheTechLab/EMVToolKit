@@ -14,7 +14,7 @@ namespace TLV_Parser
 			if (!acquired)
 			{
 				ActivateExistingInstance();
-				MessageBox.Show(
+				Msg.Show(
 					"EMV TLV Parser is already running.\nOnly one instance is allowed at a time.",
 					"Already Running",
 					MessageBoxButtons.OK,
@@ -25,6 +25,12 @@ namespace TLV_Parser
 			try
 			{
 				ApplicationConfiguration.Initialize();
+				// Any error the screens do not catch is logged and shown in the tool's own
+				// dialog; the app stays open instead of falling into the Windows crash dialog.
+				Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+				Application.ThreadException += (s, e) => CrashHandler.Report(e.Exception, canContinue: true);
+				AppDomain.CurrentDomain.UnhandledException += (s, e) => CrashHandler.Report(e.ExceptionObject as Exception, canContinue: false);
+				TaskScheduler.UnobservedTaskException += (s, e) => { CrashHandler.Log(e.Exception); e.SetObserved(); };
 				Application.Run(new Form1());
 			}
 			finally

@@ -82,7 +82,8 @@ namespace TLV_Parser
 		public static EmvCrypto.AcMethod MethodForScheme(string? scheme) => scheme switch
 		{
 			"MasterCard" or "Himyan" => EmvCrypto.AcMethod.MChip,
-			"Visa" or "UnionPay" or "Maal" or "Jaywan" => EmvCrypto.AcMethod.VisaCvn18,
+			"UnionPay" => EmvCrypto.AcMethod.UnionPay,
+			"Visa" or "Maal" or "Jaywan" => EmvCrypto.AcMethod.VisaCvn18,
 			_ => EmvCrypto.AcMethod.EmvCsk
 		};
 
@@ -162,7 +163,7 @@ namespace TLV_Parser
 				if (opt.CaKey == null && _image.First("8F") is { } caIndex && !_quiet)
 				{
 					string rid = _image.Aid is { Length: >= 10 } a ? a.Substring(0, 10) : "?";
-					var answer = MessageBox.Show(
+					var answer = Msg.Show(
 						$"The card is signed under CA index {caIndex} of RID {rid} ({_image.SchemeName}), " +
 						"and that key is not in the CA dictionary.\n\n" +
 						"The certificate chain check (S-11) cannot run without it.\n\nAdd the key now?",
@@ -191,7 +192,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex) when (!_quiet)
 			{
-				MessageBox.Show($"The data could not be parsed.\n\n{ex.Message}", "Parse Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				Msg.Show($"The data could not be parsed.\n\n{ex.Message}", "Parse Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 			finally { Cursor = Cursors.Default; }
 		}
@@ -199,7 +200,7 @@ namespace TLV_Parser
 		private void Fail(string message, string title)
 		{
 			if (_quiet) throw new InvalidOperationException(message);
-			MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			Msg.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 		}
 
 		// Lets tests and other tabs run the same path without dialogs: the keys
@@ -331,7 +332,7 @@ namespace TLV_Parser
 		{
 			if (_image == null || _results.Count == 0)
 			{
-				MessageBox.Show("Run the checks first, then save the report.", "Nothing to Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				Msg.Show("Run the checks first, then save the report.", "Nothing to Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				return;
 			}
 			using var dlg = new SaveFileDialog

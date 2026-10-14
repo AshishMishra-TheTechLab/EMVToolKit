@@ -59,3 +59,5 @@ C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\49aa58c9-9bca-4573-abd8-
 C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\49aa58c9-9bca-4573-abd8-eb151fc1449d\scratchpad\render\out\TLV_Parser.runtimeconfig.json
 C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\49aa58c9-9bca-4573-abd8-eb151fc1449d\scratchpad\render\out\TLV_Parser.dll
 C:\Users\ashish\AppData\Local\Temp\claude\D--wrk-nanoai\49aa58c9-9bca-4573-abd8-eb151fc1449d\scratchpad\render\out\TLV_Parser.pdb
+D:\Code\TLV_Parser\bin-verify\Debug\net8.0-windows\TagCatalog\cpace.json
+D:\Code\TLV_Parser\bin\Debug\net8.0-windows\TagCatalog\cpace.json

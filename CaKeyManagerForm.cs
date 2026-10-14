@@ -135,7 +135,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show(ex.Message, "CA key", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				Msg.Show(ex.Message, "CA key", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
 
@@ -143,7 +143,7 @@ namespace TLV_Parser
 		{
 			var e = Selected;
 			if (e is not { IsUser: true }) return;
-			if (MessageBox.Show($"Remove {e} from your dictionary?", "CA key", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+			if (Msg.Show($"Remove {e} from your dictionary?", "CA key", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 			_store.Remove(e.Rid, e.Index);
 			Fill();
 		}

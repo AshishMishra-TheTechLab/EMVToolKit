@@ -31,3 +31,4 @@ D:\Code\TLV_Parser\TLV_Parser.Tests\obj\Debug\net8.0-windows\TLV_Parser.Tests.ge
 D:\Code\TLV_Parser\TLV_Parser.Tests\obj\Debug\net8.0-windows\ref\TLV_Parser.Tests.dll
 D:\Code\TLV_Parser\bin-verify\Debug\net8.0-windows\TagCatalog\unionpay.json
 D:\Code\TLV_Parser\bin-verify\Debug\net8.0-windows\ca-keys.json
+D:\Code\TLV_Parser\bin-verify\Debug\net8.0-windows\TagCatalog\cpace.json

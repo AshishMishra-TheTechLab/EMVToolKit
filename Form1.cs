@@ -38,14 +38,24 @@ namespace TLV_Parser
 				ClearSearch();
 
 				int total = CountAll(parsed);
-				lblStatus.Text = $"●  Done — {total} tags";
-				lblStatus.ForeColor = Color.FromArgb(34, 163, 105);
+				if (_parser.RawDgis.Count > 0)
+				{
+					// Parsed, but some DGIs are not tag lists: say which, without stopping.
+					string which = string.Join(", ", _parser.RawDgis.Select(d => d.Split(':')[0]));
+					lblStatus.Text = $"●  Done — {total} tags; {which} not TLV, shown as raw data";
+					lblStatus.ForeColor = Color.FromArgb(195, 120, 20);
+				}
+				else
+				{
+					lblStatus.Text = $"●  Done — {total} tags";
+					lblStatus.ForeColor = Color.FromArgb(34, 163, 105);
+				}
 			}
 			catch (Exception ex)
 			{
 				lblStatus.Text = "●  Error";
 				lblStatus.ForeColor = Color.FromArgb(190, 45, 45);
-				MessageBox.Show(ex.Message, "Parse Error",
+				Msg.Show(ex.Message, "Parse Error",
 					MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 		}
@@ -57,7 +67,7 @@ namespace TLV_Parser
 
 			lblStatus.Text = "●  Input is empty";
 			lblStatus.ForeColor = Color.FromArgb(190, 45, 45);
-			MessageBox.Show(
+			Msg.Show(
 				$"The input box is empty. Please paste or load EMV data before you {action}.",
 				"Input Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			txtInput.Focus();
@@ -85,7 +95,7 @@ namespace TLV_Parser
 			{
 				lblStatus.Text = "●  Nothing to copy";
 				lblStatus.ForeColor = Color.FromArgb(190, 45, 45);
-				MessageBox.Show("There is no parsed output to copy. Click Parse first.",
+				Msg.Show("There is no parsed output to copy. Click Parse first.",
 					"Nothing to Copy", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				return;
 			}
@@ -104,7 +114,7 @@ namespace TLV_Parser
 			{
 				lblStatus.Text = "●  Nothing to save";
 				lblStatus.ForeColor = Color.FromArgb(190, 45, 45);
-				MessageBox.Show("There is no parsed output to save. Click Parse first.",
+				Msg.Show("There is no parsed output to save. Click Parse first.",
 					"Nothing to Save", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				return;
 			}
@@ -130,6 +140,58 @@ namespace TLV_Parser
 			ClearSearch();
 			lblStatus.Text = "●  Ready";
 			lblStatus.ForeColor = Color.FromArgb(34, 163, 105);
+		}
+
+		// ── SCREENS ──────────────────────────────────────────────────────
+		// Each screen is a page of the headerless host; the Screens menu lists
+		// them by group, ticks the open one, and the title bar names it.
+		private void RegisterScreen(TabPage page, string group, string title, string description, Keys shortcut)
+		{
+			tabs.TabPages.Add(page);
+			_screens.Add(new ScreenInfo { Page = page, Group = group, Title = title, Description = description, Shortcut = shortcut });
+		}
+
+		public IReadOnlyList<ScreenInfo> Screens => _screens;
+		public string CurrentScreenTitle => lblScreenTitle?.Text ?? "";
+
+		public void ShowScreen(string title)
+		{
+			var s = _screens.FirstOrDefault(x => x.Title.Equals(title, StringComparison.OrdinalIgnoreCase));
+			if (s != null) { tabs.SelectedTab = s.Page; ScreenChanged(); }
+		}
+
+		private ToolStripMenuItem BuildScreensMenu()
+		{
+			var menu = new ToolStripMenuItem("&Screens");
+			string? group = null;
+			// Grouped in the order each group first appears; screens keep their order within a group.
+			var order = _screens.Select(x => x.Group).Distinct().ToList();
+			foreach (var s in _screens.OrderBy(x => order.IndexOf(x.Group)))
+			{
+				if (s.Group != group)
+				{
+					if (group != null) menu.DropDownItems.Add(new ToolStripSeparator());
+					menu.DropDownItems.Add(new ToolStripMenuItem(s.Group.ToUpperInvariant()) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Bold) });
+					group = s.Group;
+				}
+				var info = s;
+				var item = new ToolStripMenuItem(s.Title) { ToolTipText = s.Description };
+				if (s.Shortcut != Keys.None) item.ShortcutKeys = s.Shortcut;
+				item.Click += (o, e) => { tabs.SelectedTab = info.Page; ScreenChanged(); };
+				s.MenuItem = item;
+				menu.DropDownItems.Add(item);
+			}
+			return menu;
+		}
+
+		private void ScreenChanged()
+		{
+			var current = _screens.FirstOrDefault(x => x.Page == tabs.SelectedTab);
+			foreach (var s in _screens) if (s.MenuItem != null) s.MenuItem.Checked = s == current;
+			if (current == null) return;
+			lblScreenTitle.Text = current.Title;
+			lblScreenDescription.Text = current.Description;
+			Text = $"EMV TLV Parser — {current.Title}";
 		}
 
 		// ── SWITCH TO COMPARE TAB ─────────────────────────────────────────
@@ -161,7 +223,7 @@ namespace TLV_Parser
 				$"Build date:    {buildDate:yyyy-MM-dd HH:mm}\n" +
 				$"Runtime:       {framework}";
 
-			MessageBox.Show(body, "About " + product,
+			Msg.Show(body, "About " + product,
 				MessageBoxButtons.OK, MessageBoxIcon.Information);
 		}
 

@@ -30,7 +30,7 @@ public class MainWindowTabsTests
 			var tabs = All(form).OfType<TabControl>().First();
 
 			Assert.Equal(
-				new[] { "Parser", "Compare", "CA", "IPK", "Certification", "Data Validation", "Card Reader" },
+				new[] { "Parser", "Compare", "CA", "IPK", "Certification", "Data Validation", "Card Reader", "Schemes", "Issuer Keys", "CA Keys", "Status Words", "Glossary" },
 				tabs.TabPages.Cast<TabPage>().Select(p => p.Text.Trim()).ToArray());
 
 			Assert.IsType<CaCreatorForm>(tabs.TabPages[2].Controls[0]);
@@ -41,21 +41,26 @@ public class MainWindowTabsTests
 	}
 
 	[Fact]
-	public void Tools_menu_shortcuts_follow_the_tab_order()
+	public void Screens_are_chosen_from_the_Screens_menu_with_no_tab_strip()
 	{
 		OnSta(() =>
 		{
 			using var form = new Form1();
-			var tools = form.MainMenuStrip!.Items.Cast<ToolStripMenuItem>().First(i => i.Text == "&Tools");
-			var go = tools.DropDownItems.OfType<ToolStripMenuItem>()
-				.Where(i => i.Text!.StartsWith("Go to"))
-				.ToDictionary(i => i.Text!.Replace("&", ""), i => i.ShortcutKeys);
+			var screens = form.MainMenuStrip!.Items.Cast<ToolStripMenuItem>().First(i => i.Text == "&Screens");
+			var items = screens.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Enabled).ToDictionary(i => i.Text!, i => i);
+			Assert.Equal(Keys.Control | Keys.D3, items["CA"].ShortcutKeys);
+			Assert.Equal(Keys.Control | Keys.D4, items["IPK"].ShortcutKeys);
+			Assert.Equal(Keys.Control | Keys.D5, items["Certification"].ShortcutKeys);
+			Assert.Equal(Keys.Control | Keys.D6, items["Data Validation"].ShortcutKeys);
+			Assert.Equal(Keys.Control | Keys.D7, items["Card Reader"].ShortcutKeys);
 
-			Assert.Equal(Keys.Control | Keys.D3, go["Go to CA Tab"]);
-			Assert.Equal(Keys.Control | Keys.D4, go["Go to IPK Tab"]);
-			Assert.Equal(Keys.Control | Keys.D5, go["Go to Certification Tab"]);
-			Assert.Equal(Keys.Control | Keys.D6, go["Go to Data Validation Tab"]);
-			Assert.Equal(Keys.Control | Keys.D7, go["Go to Card Reader Tab"]);
+			var host = All(form).OfType<ScreenHost>().Single();
+			Assert.Equal(TabAppearance.FlatButtons, host.Appearance);   // the header row is suppressed
+			items["Card Reader"].PerformClick();
+			Assert.Equal("Card Reader", form.CurrentScreenTitle);
+			Assert.True(items["Card Reader"].Checked);
+			Assert.False(items["Parser"].Checked);
+			Assert.DoesNotContain(form.MainMenuStrip.Items.Cast<ToolStripMenuItem>().First(i => i.Text == "&Tools").DropDownItems.OfType<ToolStripMenuItem>(), i => i.Text!.StartsWith("Go to"));
 		});
 	}
 }

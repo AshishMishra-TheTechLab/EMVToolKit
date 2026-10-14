@@ -115,6 +115,16 @@ namespace TLV_Parser
 		public static string SessionKeyForAcWithUn(string mkHex, string atcHex4, string unHex8) =>
 			DeriveSessionKey(mkHex, atcHex4.PadLeft(4, '0') + "0000" + unHex8.PadLeft(8, '0'));
 
+		// UnionPay UICS / PBOC: SK = 3DES(MK)[00..00 || ATC] || 3DES(MK)[00..00 || ~ATC].
+		// Pinned by the known-answer test taken from a UL EMV PVT trace (UnionPayKnownAnswerTests).
+		public static string SessionKeyForAcUnionPay(string mkHex, string atcHex4)
+		{
+			string atc = atcHex4.PadLeft(4, '0');
+			string inv = (Convert.ToInt32(atc, 16) ^ 0xFFFF).ToString("X4");
+			byte[] mk = HexUtil.Bytes(mkHex);
+			return HexUtil.Hex(TripleDes(mk, HexUtil.Bytes("000000000000" + atc)).Concat(TripleDes(mk, HexUtil.Bytes("000000000000" + inv))).ToArray());
+		}
+
 		// ── MAC (ISO/IEC 9797-1 algorithm 3, EMV Book 2 A1.2.1) ──────────
 		// DES-CBC with the left key half over every block, the last block
 		// then decrypted with the right half and encrypted with the left.
@@ -134,13 +144,14 @@ namespace TLV_Parser
 		}
 
 		// ── Application cryptogram methods ───────────────────────────────
-		public enum AcMethod { VisaCvn10, VisaCvn18, EmvCsk, MChip }
+		public enum AcMethod { VisaCvn10, VisaCvn18, EmvCsk, MChip, UnionPay }
 
 		public static AcMethod ParseMethod(string? s) => (s ?? "").Trim().ToUpperInvariant() switch
 		{
 			"10" or "CVN10" or "VISA10" => AcMethod.VisaCvn10,
 			"18" or "CVN18" or "VISA18" => AcMethod.VisaCvn18,
 			"MCHIP" or "MC" or "M/CHIP" => AcMethod.MChip,
+			"UNIONPAY" or "UPI" or "UICS" or "PBOC" => AcMethod.UnionPay,
 			_ => AcMethod.EmvCsk
 		};
 
@@ -149,6 +160,7 @@ namespace TLV_Parser
 			AcMethod.VisaCvn10 => "Visa CVN 10 (MK, zero padding)",
 			AcMethod.VisaCvn18 => "Visa CVN 18 (EMV common session key)",
 			AcMethod.MChip => "M/Chip (session key from ATC + UN)",
+			AcMethod.UnionPay => "UnionPay UICS (PBOC session key from ATC)",
 			_ => "EMV common session key (Book 2)"
 		};
 
@@ -157,6 +169,7 @@ namespace TLV_Parser
 		{
 			AcMethod.VisaCvn10 => mkHex,
 			AcMethod.MChip => SessionKeyForAcWithUn(mkHex, atcHex4, unHex8),
+			AcMethod.UnionPay => SessionKeyForAcUnionPay(mkHex, atcHex4),
 			_ => SessionKeyForAc(mkHex, atcHex4)
 		};
 
@@ -196,6 +209,21 @@ namespace TLV_Parser
 			string dec = new string(hex.Where(char.IsDigit).ToArray()) +
 						 new string(hex.Where(c => c >= 'A' && c <= 'F').Select(c => (char)('0' + (c - 'A'))).ToArray());
 			return dec.Substring(0, 3);
+		}
+
+		// ── Visa PVV (PIN Verification Value) ────────────────────────────
+		// TSP = the 11 rightmost PAN digits without the check digit || PVKI ||
+		// the 4 leftmost PIN digits; 3DES under the PVK; decimalise as for the
+		// CVV (digits first, then A-F as 0-5); PVV = first 4 digits.
+		public static string Pvv(string pan, char pvki, string pin, string pvkHex32)
+		{
+			string p = pan.TrimEnd('F', 'f');
+			string body = p.Substring(0, p.Length - 1);
+			string tsp = body.Substring(Math.Max(0, body.Length - 11)).PadLeft(11, '0') + pvki + pin.Substring(0, 4);
+			string hex = HexUtil.Hex(TripleDes(HexUtil.Bytes(pvkHex32), HexUtil.Bytes(tsp)));
+			string dec = new string(hex.Where(char.IsDigit).ToArray()) +
+						 new string(hex.Where(c => c >= 'A' && c <= 'F').Select(c => (char)('0' + (c - 'A'))).ToArray());
+			return dec.Substring(0, 4);
 		}
 	}
 }

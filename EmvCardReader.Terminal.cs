@@ -54,10 +54,16 @@ namespace TLV_Parser
 			// CDOL1 / CDOL2 belong to GENERATE AC; an EMV-mode contactless card
 			// (qVSDC and alike) completes in the GPO and has no GENERATE AC, so
 			// they are not mandatory there.
+			// A card that completed in the GPO with no AFL (qUICS / qVSDC online
+			// only, no ODA requested) has no records to read: the AFL and the ODA
+			// data are not mandatory then.
 			bool genAc = r.GpoAc == null;
-			var mandatory = new List<string> { "5A", "5F24", "82", "94" };
+			bool gpoOnly = r.GpoAc != null && r.Afl.Length == 0;
+			var mandatory = new List<string> { "5A", "5F24", "82" };
+			if (!gpoOnly) mandatory.Add("94");
 			if (genAc) mandatory.AddRange(new[] { "8C", "8D" });
-			bool oda = r.Aip.Length == 4 && (Convert.ToInt32(r.Aip.Substring(0, 2), 16) & 0x61) != 0;
+			bool oda = !gpoOnly && r.Aip.Length == 4 && (Convert.ToInt32(r.Aip.Substring(0, 2), 16) & 0x61) != 0;
+			if (gpoOnly) notes.Add("The card completed the transaction in the GPO response with no AFL: no records, so the AFL and ODA data are not required");
 			if (oda) mandatory.AddRange(new[] { "8F", "90", "9F32" });
 			bool contactlessIface = r.Interface == "contactless" || r.GpoAc != null;
 			var missing = mandatory.Where(t => t is "82" or "94" ? (t == "82" ? r.Aip.Length == 0 : r.Afl.Length == 0)

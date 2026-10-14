@@ -49,6 +49,7 @@ namespace TLV_Parser
 			m.Warnings.AddRange(a.Warnings.Select(w => Cap(a.Interface) + ": " + w)); m.Warnings.AddRange(b.Warnings.Select(w => Cap(b.Interface) + ": " + w));
 			foreach (var s in a.Stages) m.Stages.Add(Prefixed(s, Cap(a.Interface)));
 			foreach (var s in b.Stages) m.Stages.Add(Prefixed(s, Cap(b.Interface)));
+			m.OfflineTests.AddRange(a.OfflineTests); m.OfflineTests.AddRange(b.OfflineTests);
 			m.Checks.AddRange(a.Checks);
 			m.Checks.AddRange(b.Checks.Where(c => !c.Group.StartsWith("Magstripe")));   // the stripe is checked once
 			return m;
@@ -72,7 +73,7 @@ namespace TLV_Parser
 
 		private static StageResult Prefixed(StageResult s, string label)
 		{
-			var p = new StageResult { Name = $"{label} · {s.Name}", Status = s.Status, Summary = s.Summary };
+			var p = new StageResult { Name = $"{label} · {s.Name}", Status = s.Status, Summary = s.Summary, Section = s.Section };
 			p.Evidence.AddRange(s.Evidence);
 			return p;
 		}

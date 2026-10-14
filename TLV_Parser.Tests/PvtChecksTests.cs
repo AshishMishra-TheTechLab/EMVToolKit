@@ -69,7 +69,7 @@ public class PvtChecksTests
 		string xml = reader.ReadToEnd();
 		Assert.Contains(">Validation checks<", xml);
 		Assert.Contains(">Validation check details<", xml);
-		Assert.Contains("validation check TEST 999", xml);                         // named in the verdict box
+		Assert.DoesNotContain("validation check TEST 999", xml);                   // the verdict section says FAIL only
 		Assert.Contains("IAC-Denial shares bits with IAC-Online or IAC-Default.", xml);
 		int row = xml.IndexOf(">TEST 999<", StringComparison.Ordinal);
 		Assert.True(row > 0);

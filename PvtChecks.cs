@@ -556,18 +556,91 @@ namespace TLV_Parser
 				if (entry == null) Na(c, "no directory entry"); else
 				{
 					Note(c, $"AID of the explicitly selected application: {r.Aid}");
-					Same(c, "Application label", Ber.Find(entry, "50"), Ber.Find(a5, "50"), Ok, Bad);
-					Same(c, "Application priority indicator", Ber.Find(entry, "87"), Ber.Find(a5, "87"), Ok, Bad, lenient: true);
-					Same(c, "Application preferred name", Ber.Find(entry, "9F12"), Ber.Find(a5, "9F12"), Ok, Bad, lenient: true);
+					Same(c, "Application label", Ber.Find(entry, "50"), Ber.Find(a5, "50"), Ok, Bad, text: true);
+					Same(c, "Application priority indicator", Ber.Find(entry, "87"), Ber.Find(a5, "87"), Ok, Bad);
+					Same(c, "Application preferred name", Ber.Find(entry, "9F12"), Ber.Find(a5, "9F12"), Ok, Bad, text: true);
 					Same(c, "Issuer discretionary data", Ber.Find(entry, "73"), Ber.Find(a5, "BF0C"), Ok, Bad, lenient: true);
 				}
 				c = C(g, "PSE EXP 030", "The issuer code table index is the same in the directory FCI and the application");
 				if (dirFci.Length == 0) Na(c, "no directory"); else Same(c, "Issuer code table index", Ber.Find(Ber.Find(Ber.Inner6F(dirFci), "A5") ?? "", "9F11"), Ber.Find(a5, "9F11"), Ok, Bad, lenient: true);
 				c = C(g, "PSE EXP 040", "The language preference is the same in the directory FCI and the application");
-				if (dirFci.Length == 0) Na(c, "no directory"); else Same(c, "Language preference", Ber.Find(Ber.Find(Ber.Inner6F(dirFci), "A5") ?? "", "5F2D"), Ber.Find(a5, "5F2D"), Ok, Bad, lenient: true);
+				if (dirFci.Length == 0) Na(c, "no directory"); else Same(c, "Language preference", Ber.Find(Ber.Find(Ber.Inner6F(dirFci), "A5") ?? "", "5F2D"), Ber.Find(a5, "5F2D"), Ok, Bad, text: true);
 			}
 
+			SchemeChecks(r, img, scheme, C, Ok, Bad, Warn, Note, Na);
 			return Segregate(list, r, txn, keys);
+		}
+
+		// ── Scheme test cases ────────────────────────────────────────────
+		// Driven by the scheme definition (TagCatalog\<scheme>.json, or the
+		// user's own in Screens > Schemes): the AID belongs to the scheme, the
+		// data elements the scheme requires on this interface are present, the
+		// IAD has the scheme's layout, and the kernel's own rules hold.
+		private static void SchemeChecks(CardReadResult r, CardImage img, SchemeCatalog? scheme, Func<string, string, string, PvtCheck> C,
+			Action<PvtCheck, string> Ok, Action<PvtCheck, string> Bad, Action<PvtCheck, string> Warn, Action<PvtCheck, string> Note, Action<PvtCheck, string> Na)
+		{
+			string g = scheme != null ? $"Scheme ({scheme.Name})" : "Scheme";
+			bool contactless = r.Interface == "contactless" || r.GpoAc != null;
+			string iface = contactless ? "contactless" : "contact";
+			bool Present(string tag) =>
+				img.First(tag) != null || r.Data.ContainsKey(tag) || Ber.Find(r.GpoResponse, tag) != null ||
+				Ber.Find(Ber.Find(r.GenAcRaw, "77") ?? "", tag) != null || Ber.Find(Ber.Find(r.Fci, "A5") ?? r.Fci, tag) != null ||
+				(tag is "5A" or "5F24" && contactless && img.Track2 != null);   // contactless kernels may carry the PAN / expiry in track 2
+
+			var c = C(g, "SCH 001", "The application belongs to a defined scheme");
+			if (scheme == null) { Warn(c, $"AID {r.Aid} matches no scheme definition. Add the scheme and its AIDs in Screens > Schemes so its test cases run."); return; }
+			bool listed = scheme.Aids.Any(a => r.Aid.StartsWith(a, StringComparison.OrdinalIgnoreCase));
+			bool rid = scheme.Rid.Length > 0 && r.Aid.StartsWith(scheme.Rid, StringComparison.OrdinalIgnoreCase);
+			Ok(c, listed ? $"AID {r.Aid} is a listed {scheme.Name} application." : $"AID {r.Aid} carries the {scheme.Name} RID {scheme.Rid}.");
+			if (!listed && rid && scheme.Aids.Count > 0) Note(c, $"The AID is not one of the listed {scheme.Name} AIDs ({string.Join(", ", scheme.Aids)}); add it to the scheme if it is a valid product.");
+
+			var required = contactless ? scheme.RequiredContactless : scheme.RequiredContact;
+			c = C(g, "SCH 010", $"Data elements {scheme.Name} requires on the {iface} interface are present");
+			if (required.Count == 0) Na(c, $"the {scheme.Name} definition lists no required data elements for {iface}");
+			else foreach (var t in required) { if (Present(t)) Ok(c, $"{t} present."); else Bad(c, $"{t} missing: {scheme.Name} requires it on the {iface} interface."); }
+
+			var recommended = contactless ? scheme.RecommendedContactless : scheme.RecommendedContact;
+			c = C(g, "SCH 015", $"Data elements {scheme.Name} recommends on the {iface} interface are present");
+			if (recommended.Count == 0) Na(c, $"the {scheme.Name} definition lists no recommended data elements for {iface}");
+			else foreach (var t in recommended) { if (Present(t)) Ok(c, $"{t} present."); else Warn(c, $"{t} not found; {scheme.Name} recommends it on the {iface} interface."); }
+
+			c = C(g, "SCH 020", $"The issuer application data (9F10) has the {scheme.Name} layout");
+			string iad = r.GpoAc?.Iad ?? Ber.Find(Ber.Find(r.GenAcRaw, "77") ?? "", "9F10") ?? img.First("9F10") ?? "";
+			if (r.GenAcRaw.StartsWith("80") && iad.Length == 0 && r.GenAcRaw.Length > 26) iad = Ber.Find(r.GenAcRaw, "80")?.Substring(22) ?? "";
+			if (scheme.IadPrefixes.Count == 0 && scheme.IadLengths.Count == 0) Na(c, $"no IAD layout is defined for {scheme.Name}");
+			else if (iad.Length == 0) Na(c, "no IAD in this run (the card returns it with GENERATE AC, or in the GPO on contactless)");
+			else
+			{
+				if (scheme.IadPrefixes.Count > 0)
+				{
+					if (scheme.IadPrefixes.Any(p => iad.StartsWith(p, StringComparison.OrdinalIgnoreCase))) Ok(c, $"IAD starts with {iad.Substring(0, 2)}, a {scheme.Name} layout ({string.Join(" / ", scheme.IadPrefixes)}).");
+					else Bad(c, $"IAD starts with {iad.Substring(0, 2)}; {scheme.Name} uses {string.Join(" / ", scheme.IadPrefixes)}.");
+				}
+				if (scheme.IadLengths.Count > 0)
+				{
+					if (scheme.IadLengths.Contains(iad.Length / 2)) Ok(c, $"IAD is {iad.Length / 2} bytes, a {scheme.Name} length ({string.Join(" / ", scheme.IadLengths)}).");
+					else Bad(c, $"IAD is {iad.Length / 2} bytes; {scheme.Name} uses {string.Join(" / ", scheme.IadLengths)}.");
+				}
+				var d = IadDecoder.Decode(iad, scheme.Name);
+				Note(c, $"Decoded as {d.Format}.");
+			}
+
+			string aip = img.Aip ?? r.Aip;
+			bool mastercard = scheme.Name.Contains("master", StringComparison.OrdinalIgnoreCase), visa = scheme.Name.Equals("Visa", StringComparison.OrdinalIgnoreCase);
+			c = C(g, "SCH 030", "Mastercard contactless: the AIP announces EMV mode (byte 2 bit 8)");
+			if (!mastercard || !contactless) Na(c, mastercard ? "contact interface" : $"not a Mastercard application");
+			else if (aip.Length != 4) Bad(c, "No AIP.");
+			else if ((Convert.ToInt32(aip.Substring(2, 2), 16) & 0x80) != 0) Ok(c, $"AIP {aip}: EMV contactless (M/Chip) mode supported.");
+			else Bad(c, $"AIP {aip}: byte 2 bit 8 is not set, so the reader would fall back to mag-stripe mode.");
+
+			c = C(g, "SCH 040", "Visa contactless: the card completes in the GPO (qVSDC)");
+			if (!visa || !contactless) Na(c, visa ? "contact interface" : "not a Visa application");
+			else if (r.GpoAc != null) Ok(c, $"The GPO response carries the cryptogram (CID {r.GpoAc.Cid}): qVSDC.");
+			else Warn(c, "The GPO response carries no cryptogram: the card does not run qVSDC on this interface.");
+
+			c = C(g, "SCH 050", "The application carries a label (50) for the terminal to display");
+			string? label = Ber.Find(Ber.Find(r.Fci, "A5") ?? r.Fci, "50") ?? img.First("50");
+			if (label != null) Ok(c, $"Application label present (\"{System.Text.Encoding.ASCII.GetString(HexUtil.Bytes(label))}\")."); else Warn(c, "No application label (50) in the FCI.");
 		}
 
 		// Groups named by where the case belongs (Contact · …, Contactless · …,
@@ -1034,11 +1107,18 @@ namespace TLV_Parser
 			if (foreign.Count > 0) bad(c, $"Tags in {what} not in the catalogue: {string.Join(", ", foreign)}.");
 		}
 
-		private static void Same(PvtCheck c, string what, string? a, string? b, Action<PvtCheck, string> ok, Action<PvtCheck, string> bad, bool lenient = false)
+		// Directory entry against the application FCI. Every element compared here
+		// is optional in the directory (a PPSE entry often carries only the AID),
+		// so a value present in one place only is not a difference; values present
+		// in both must be equal. Text elements are shown as text with their hex.
+		private static void Same(PvtCheck c, string what, string? a, string? b, Action<PvtCheck, string> ok, Action<PvtCheck, string> bad, bool lenient = true, bool text = false)
 		{
+			string Show(string v) => text && Ascii(v) is { Length: > 0 } t && t.All(ch => ch >= 0x20 && ch < 0x7F) ? $"\"{t}\" ({v})" : v;
 			if (a == null && b == null) { ok(c, $"{what} is not present in either place."); return; }
-			if (lenient && (a == null || b == null)) { ok(c, $"{what} is present in only one place; nothing to compare."); return; }
-			if (a != null && b != null && a.Equals(b, StringComparison.OrdinalIgnoreCase)) ok(c, $"{what} in the application is equal to the directory."); else bad(c, $"{what} differs: directory {a ?? "absent"}, application {b ?? "absent"}.");
+			if (lenient && a == null) { ok(c, $"{what} is only in the application FCI ({Show(b!)}); the directory entry does not carry it, which is allowed."); return; }
+			if (lenient && b == null) { ok(c, $"{what} is only in the directory entry ({Show(a!)}); the application FCI does not carry it, which is allowed."); return; }
+			if (a != null && b != null && a.Equals(b, StringComparison.OrdinalIgnoreCase)) ok(c, $"{what} is the same in the directory and the application FCI ({Show(a)}).");
+			else bad(c, $"{what} differs: directory {(a == null ? "absent" : Show(a))}, application FCI {(b == null ? "absent" : Show(b))}.");
 		}
 
 		private static string? DirectoryEntry(CardReadResult r, string dirFci)

@@ -42,7 +42,7 @@ namespace TLV_Parser
 			float t = (_tick % 40) / 40f;   // one cycle every two seconds
 			int cx = Width / 2, cy = Height / 2 - 8;
 			if (Mode == PromptMode.Tap) DrawTap(g, cx, cy, t); else DrawInsert(g, cx, cy, t);
-			TextRenderer.DrawText(g, Caption, new Font("Segoe UI Semibold", 10f, FontStyle.Bold), new Rectangle(0, Height - 30, Width, 26), UiKit.Primary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+			TextRenderer.DrawText(g, Caption, UiFonts.Get("Segoe UI Semibold", 10f, FontStyle.Bold), new Rectangle(0, Height - 30, Width, 26), UiKit.Primary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 		}
 
 		private static void DrawCard(Graphics g, RectangleF r, float angle)

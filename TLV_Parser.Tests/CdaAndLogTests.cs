@@ -55,7 +55,7 @@ public class CdaAndLogTests
 		public CdaCard()
 		{
 			(CaMod, CaPriv) = Key(1024); (IpkMod, IpkPriv) = Key(1024); (IccMod, IccPriv) = Key(896);
-			Rec0104 = T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8C", Cdol1) + T("8D", Cdol2) + T("8E", "00000000000000001F00") + T("9F4A", "82");
+			Rec0104 = T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8C", Cdol1) + T("8D", Cdol2) + T("8E", "00000000000000001F00") + T("9F07", "FF00") + T("9F08", "0002") + T("9F4A", "82");   // AUC and version: Visa requires them on contact
 			Cert90 = EmvCertificates.BuildIssuerCert(CaMod, CaPriv, "47613400", "1230", "00001F", IpkMod, "03", out Rem92);
 			Cert9F46 = EmvCertificates.BuildIccCert(IpkMod, IpkPriv, Pan, "1230", "00001F", IccMod, "03", Rec0104 + Aip, out Rem9F48);
 		}
@@ -126,6 +126,8 @@ public class CdaAndLogTests
 		var card = new CdaCard();
 		return LiveTransaction.Run(card, Opts(card), new LiveTransactionOptions { ImkAc = imk, Arpc = ArpcChoice.Method2 });
 	}
+
+	internal static (ICardTransport Card, ReadOptions Options) CardAndOptions() { var card = new CdaCard(); return (card, Opts(card)); }
 
 	internal static CardReadResult ReadOnlyCard() { var card = new CdaCard(); return EmvCardReader.Read(card, Opts(card)); }
 

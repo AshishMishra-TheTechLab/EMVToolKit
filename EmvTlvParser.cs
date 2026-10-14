@@ -27,6 +27,7 @@ namespace TLV_Parser
 			public int RecordIndex { get; set; } = -1;
 			public string Section { get; set; }
 			public int Depth { get; set; }
+			public bool NotTlv { get; set; }           // a DGI whose content is not a tag list: kept as one raw block
 			public List<TlvData> Children { get; set; } = new List<TlvData>();
 		}
 
@@ -37,7 +38,9 @@ namespace TLV_Parser
 		// Tag names and value decoding come from TagCatalog (JSON files in
 		// <exe>\TagCatalog). The scheme is auto-detected from tag 4F / 84
 		// unless ForcedSchemeName is set.
-		public TagCatalog Catalog { get; set; } = TagCatalog.Current;
+		// Follows TagCatalog.Current (so schemes saved on the Schemes screen apply at once) unless set.
+		public TagCatalog Catalog { get => _catalog ?? TagCatalog.Current; set => _catalog = value; }
+		private TagCatalog? _catalog;
 
 		// null = auto-detect; otherwise a scheme name from schemes.json.
 		public string ForcedSchemeName { get; set; }
@@ -49,8 +52,12 @@ namespace TLV_Parser
 		public string SchemeStatus { get; private set; } = "";
 
 		// ── PUBLIC: PARSE EMV DATA ────────────────────────────────────────
+		// DGIs whose content did not parse as TLV in the last parse, with the reason.
+		public List<string> RawDgis { get; } = new List<string>();
+
 		public List<TlvData> ParseEmvData(string emvData)
 		{
+			RawDgis.Clear();
 			var result = ParseRaw(emvData);
 			SelectScheme(result);
 			ApplyScheme(result);
@@ -107,6 +114,7 @@ namespace TLV_Parser
 			{
 				// 9F26 keeps its fixed label (the node carries a raw block,
 				// not a BER value).
+				if (tlv.NotTlv) continue;   // keeps its "not TLV" label and raw value
 				if (tlv.Tag != "9F26")
 					tlv.TagName = Catalog.ResolveName(tlv.Tag, Scheme);
 
@@ -192,8 +200,23 @@ namespace TLV_Parser
 						tlvData = tlvData.Substring(2);
 					}
 
-					// Pass sectionName so TlvData.Section is set correctly
-					var tlvList = ParseTlv(tlvData, dgi, sectionName, depth: 0);
+					// Pass sectionName so TlvData.Section is set correctly. A DGI that does
+					// not parse as TLV (proprietary or encrypted content) is kept as one raw
+					// block instead of stopping the whole parse.
+					List<TlvData> tlvList;
+					try { tlvList = ParseTlv(tlvData, dgi, sectionName, depth: 0); }
+					catch (ArgumentException ex)
+					{
+						RawDgis.Add($"DGI {dgi}: {ex.Message}");
+						tlvList = new List<TlvData>
+						{
+							new TlvData
+							{
+								Tag = dgi, TagName = $"DGI {dgi} (not TLV: shown as raw data)", Length = tlvData.Length / 2,
+								Value = tlvData, RawValue = tlvData, Dgi = dgi, Section = sectionName, Depth = 0, NotTlv = true
+							}
+						};
+					}
 
 					// Stamp the record header info on this DGI's root nodes.
 					recordIndex++;
@@ -315,6 +338,10 @@ namespace TLV_Parser
 					try { int len = ReadLength(data, ref peek, dgi, tag); standardTlvFits = len >= 0 && peek + len * 2 <= data.Length && !(tag == "9F26" && len != 8); }
 					catch { standardTlvFits = false; }
 				}
+				// In perso data 9F26089F27019F3602 is one 9-byte value with no tags inside
+				// (it is never a cryptogram followed by tags): always the block below.
+				if (tag == "9F26" && string.Compare(data, index, "089F27019F3602", 0, 14, StringComparison.OrdinalIgnoreCase) == 0)
+					standardTlvFits = false;
 				if (tag == "9F26" && !standardTlvFits)
 				{
 					if (index - 4 + 18 > data.Length) break;

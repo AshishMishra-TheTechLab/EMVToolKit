@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("TLV_Parser.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+37a586af9f27e6517680c8cf164014a054da81db")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+4b2a99c0274cb1e2373ba848e7f187a1dc64c2ae")]
 [assembly: System.Reflection.AssemblyProductAttribute("TLV_Parser.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("TLV_Parser.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

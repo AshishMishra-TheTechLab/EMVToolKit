@@ -219,7 +219,7 @@ namespace TLV_Parser
 
 			if (leftLines.Length == 0 && rightLines.Length == 0)
 			{
-				MessageBox.Show("Both panels are empty. Please load or paste data first.",
+				Msg.Show("Both panels are empty. Please load or paste data first.",
 					"Nothing to Compare", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				txtLeft.ResumeLayout();
 				txtRight.ResumeLayout();

@@ -1,5 +1,10 @@
 {
   "_note": "Visa (VIS / VSDC / qVSDC) proprietary tags. Entries carried over from the previous built-in dictionary plus VIS internal tags. VERIFY against a Visa perso XML and extend; unlisted proprietary tags show as scheme-specific/unnamed.",
+  "aids": ["A0000000031010", "A0000000032010", "A0000000033010", "A0000000038010"],
+  "iad": {"prefixes": ["06", "1F"], "lengths": []},
+  "getData": ["9F7F"],
+  "required": {"contact": ["9F07", "9F08", "8E"], "contactless": ["57", "9F10", "9F26", "9F27", "9F36"]},
+  "recommended": {"contact": ["9F0D", "9F0E", "9F0F", "5F28", "9F42", "5F34"], "contactless": ["9F6C", "5F34"]},
   "tags": [
     { "tag": "9F4D", "name": "Application Program Identifier (Program ID)" },
     { "tag": "9F51", "name": "Application Currency Code", "kind": "currency" },

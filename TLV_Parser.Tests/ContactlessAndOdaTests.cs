@@ -23,7 +23,8 @@ public class ContactlessAndOdaTests
 	internal sealed class QvsdcCard : ICardTransport
 	{
 		public string Name => "Contactless"; public string Atr => "3B8F8001804F0CA000000306030001000000006A";
-		public bool Fdda, TwoCerts;   // TwoCerts: a contact ICC certificate sits in the records before the contactless one
+		private static readonly (string, string) Stray = Key(896);
+		public bool Fdda, TwoCerts, BreakSecondKey;   // TwoCerts: a contact ICC certificate sits in the records before the contactless one; BreakSecondKey: fDDA signed with a key no certificate carries
 		public readonly List<string> Received = new();
 		public readonly string CaMod, CaPriv, IpkMod, IpkPriv, IccMod, IccPriv, Cert90, Rem92, Cert9F46, Rem9F48, Rec, OtherCert9F46, OtherRem9F48;
 		private readonly string _udk = EmvCrypto.DeriveMasterKey(Pan, Psn, Imk);
@@ -60,7 +61,8 @@ public class ContactlessAndOdaTests
 				string ac = EmvCrypto.Arqc(EmvCrypto.AcMethod.VisaCvn18, _udk, atc, un, pdolData.Substring(8) + Aip + atc + iad);   // minimum set: after the TTQ
 				bool odaAsked = (Convert.ToInt32(pdolData.Substring(0, 2), 16) & 0x01) != 0;   // TTQ byte 1 bit 1: the terminal wants fDDA
 				string body = T("82", Aip) + T("94", "08010101" + (TwoCerts ? "10010300" : "10010200")) + T("57", Pan + "D30122011000031200000F") + T("9F10", iad) + T("9F27", "80") + T("9F36", atc) + T("9F6C", "0000");
-				body += Fdda && odaAsked ? T("9F4B", EmvCertificates.BuildDda(IccMod, IccPriv, "01020304", un + amount + currency + "0100000000000000")) + T("9F26", ac) : T("9F26", ac);
+				var (sigMod, sigPriv) = BreakSecondKey ? Stray : (IccMod, IccPriv);
+				body += Fdda && odaAsked ? T("9F4B", EmvCertificates.BuildDda(sigMod, sigPriv, "01020304", un + amount + currency + "0100000000000000")) + T("9F26", ac) : T("9F26", ac);
 				return T("77", body) + "9000";
 			}
 			if (a == "00B2010C00") return T("70", Rec) + "9000";
@@ -83,8 +85,12 @@ public class ContactlessAndOdaTests
 
 		var again = new QvsdcCard { Fdda = true };
 		var t2 = LiveTransaction.Run(again, Opts(again.CaKey), new LiveTransactionOptions { ImkAc = Imk, Oda = OdaChoice.Auto });
-		Assert.StartsWith("B7", again.Received.Single(a => a.StartsWith("80A8")).Substring(14));
-		Assert.Equal(StageStatus.Pass, t2.Read.Stages.Single(s => s.Name == "Dynamic data authentication (fDDA)").Status);
+		Assert.StartsWith("B6", again.Received.Single(a => a.StartsWith("80A8")).Substring(14));   // not even with ODA on Auto: no fDDA in a transaction
+		Assert.DoesNotContain(t2.Read.Stages, s => s.Name.StartsWith("Dynamic data authentication"));
+		var oda = new QvsdcCard { Fdda = true };
+		var t3 = LiveTransaction.RunOda(oda, Opts(oda.CaKey), null);
+		Assert.StartsWith("B7", oda.Received.Single(a => a.StartsWith("80A8")).Substring(14));      // the ODA-only run asks for it
+		Assert.Equal(StageStatus.Pass, t3.Read.Stages.Single(s => s.Name == "Dynamic data authentication (fDDA)").Status);
 		var read = EmvCardReader.Read(new QvsdcCard { Fdda = true }, Opts(card.CaKey));
 		Assert.True(read.GpoAc == null || read.GpoAc.Sdad.Length == 0);   // a plain read never asks the card to sign (no 9F4B in the GPO response)
 	}
@@ -119,19 +125,24 @@ public class ContactlessAndOdaTests
 	{
 		public string Name => "Scripted"; public string Atr => "3B00";
 		public readonly List<string> Received = new();
-		public readonly string CaMod, CaPriv, IpkMod, IpkPriv, IccMod, IccPriv, Cert90, Rem92, Cert9F46, Rem9F48, Rec0104;
-		private const string Aip = "3900";
+		public readonly string CaMod, CaPriv, IpkMod, IpkPriv, IccMod, IccPriv, Cert90, Rem92, Cert9F46, Rem9F48, Rec0104, Ssad93;
+		private readonly string Aip;
+		public bool VaryIdn;          // a fresh ICC dynamic number per signature (a fixed one otherwise)
+		private int _idn;
 		private int _atc = 0x68; private string _pdol = "", _un = "";
 		private readonly string _udk = EmvCrypto.DeriveMasterKey(Pan, Psn, Imk);
 		private const string Cdol1 = "9F02069F03069F1A0295055F2A029A039C019F37049F35019F34039F21039F1C08", Cdol2 = "910A8A029F3704", Pdol = "9F3704";
 
-		public OdaCard()
+		public OdaCard(string aip = "3900", bool withSda = false, string track57 = "")
 		{
+			Aip = aip;
 			(CaMod, CaPriv) = Key(1024); (IpkMod, IpkPriv) = Key(1024); (IccMod, IccPriv) = Key(896);
-			Rec0104 = T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8F", "04") + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82") + T("9F49", "9F3704");
+			Rec0104 = (track57.Length > 0 ? T("57", track57) : "") + T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8F", "04") + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82") + T("9F49", "9F3704");
 			Cert90 = EmvCertificates.BuildIssuerCert(CaMod, CaPriv, "47613400", "1230", "00001F", IpkMod, "03", out Rem92);
 			Cert9F46 = EmvCertificates.BuildIccCert(IpkMod, IpkPriv, Pan, "1230", "00001F", IccMod, "03", Rec0104 + Aip, out Rem9F48);
+			Ssad93 = withSda ? EmvCertificates.BuildSsad(IpkMod, IpkPriv, "DAC1", Rec0104 + Aip) : "";
 		}
+		private string Idn() => VaryIdn ? (++_idn).ToString("X4") + "A1B2C3D4E5F6".Substring(0, 8) : "0102030405060708";
 		public RsaPublicKey CaKey => new() { ModulusHex = CaMod, ExponentHex = "03" };
 
 		public byte[] Transmit(byte[] apdu) { string a = HexUtil.Hex(apdu); Received.Add(a); return HexUtil.Bytes(Answer(a)); }
@@ -139,11 +150,12 @@ public class ContactlessAndOdaTests
 		{
 			if (a == SelectApdu(NameHex(EmvCardReader.PpseName))) return T("6F", T("84", NameHex(EmvCardReader.PpseName)) + T("A5", T("BF0C", T("61", T("4F", Aid))))) + "9000";
 			if (a == SelectApdu(Aid)) return T("6F", T("84", Aid) + T("A5", T("50", NameHex("VISA")) + T("9F38", Pdol))) + "9000";
-			if (a.StartsWith("80A80000")) { _pdol = a.Substring(14, a.Length - 16); _un = _pdol.Substring(_pdol.Length - 8); return T("77", T("82", Aip) + T("94", "0804040110010200")) + "9000"; }
+			if (a.StartsWith("80A80000")) { _pdol = a.Substring(14, a.Length - 16); _un = _pdol.Substring(_pdol.Length - 8); return T("77", T("82", Aip) + T("94", Ssad93.Length > 0 ? "0804040110010300" : "0804040110010200")) + "9000"; }
 			if (a == "00B2040C00") return T("70", Rec0104) + "9000";
 			if (a == "00B2011400") return T("70", T("90", Cert90) + T("92", Rem92) + T("9F32", "03")) + "9000";
+			if (a == "00B2031400" && Ssad93.Length > 0) return T("70", T("93", Ssad93)) + "9000";   // own record: EMV records are at most 254 bytes
 			if (a == "00B2021400") return T("70", T("9F46", Cert9F46) + T("9F47", "03") + T("9F48", Rem9F48)) + "9000";
-			if (a.StartsWith("00880000")) return "80" + HexUtil.BerLength(IccMod.Length / 2) + EmvCertificates.BuildDda(IccMod, IccPriv, "0102030405060708", a.Substring(10, a.Length - 12)) + "9000";
+			if (a.StartsWith("00880000")) return "80" + HexUtil.BerLength(IccMod.Length / 2) + EmvCertificates.BuildDda(IccMod, IccPriv, Idn(), a.Substring(10, a.Length - 12)) + "9000";
 			if (a.StartsWith("80AE"))
 			{
 				int p1 = Convert.ToInt32(a.Substring(4, 2), 16);
@@ -176,6 +188,7 @@ public class ContactlessAndOdaTests
 
 		public string? NameHexOverride;   // null: TEST/CARD; "": no 5F20 on the card
 		public bool Lost;                 // the card leaves the field at the first command after the ATR
+		public bool PpseLabel = true; public string PpseLabelText = "Mastercard";   // the label in the PPSE entry (often absent on real cards)
 		public PayPassCard(string cvmRules = "4203" + "1E03" + "1F03", string? track1Dd = null)
 		{
 			(CaMod, CaPriv) = Key(1024); (IpkMod, IpkPriv) = Key(1024); (IccMod, IccPriv) = Key(896);
@@ -191,7 +204,7 @@ public class ContactlessAndOdaTests
 		public byte[] Transmit(byte[] apdu) { if (Lost) throw new PcscException(0x8010002F); string a = HexUtil.Hex(apdu); Received.Add(a); return HexUtil.Bytes(Answer(a)); }
 		private string Answer(string a)
 		{
-			if (a == SelectApdu(NameHex(EmvCardReader.PpseName))) return T("6F", T("84", NameHex(EmvCardReader.PpseName)) + T("A5", T("BF0C", T("61", T("4F", PpAid) + T("50", NameHex("Mastercard")) + T("87", "01"))))) + "9000";
+			if (a == SelectApdu(NameHex(EmvCardReader.PpseName))) return T("6F", T("84", NameHex(EmvCardReader.PpseName)) + T("A5", T("BF0C", T("61", T("4F", PpAid) + (PpseLabel ? T("50", NameHex(PpseLabelText)) : "") + T("87", "01"))))) + "9000";
 			if (a == SelectApdu(PpAid)) return T("6F", T("84", PpAid) + T("A5", T("50", NameHex("Mastercard")) + T("87", "01") + T("5F2D", NameHex("en")) + T("9F11", "01") + T("9F12", NameHex("Mastercard")) + T("BF0C", T("9F4D", "0B0A")))) + "9000";
 			if (a.StartsWith("80A80000")) { return T("77", T("82", Aip) + T("94", "1001010110020400")) + "9000"; }
 			if (a == "80CA9F4F00") return T("9F4F", "9F02069F27019F1A025F2A029A039C019F36029F5206DF3E01") + "9000";
@@ -306,10 +319,9 @@ public class ContactlessAndOdaTests
 	public void fDDA_signature_in_the_GPO_is_verified_with_the_ICC_key()
 	{
 		var card = new QvsdcCard { Fdda = true };
-		var t = LiveTransaction.Run(card, Opts(card.CaKey), new LiveTransactionOptions { ImkAc = Imk });
+		var t = LiveTransaction.RunOda(card, Opts(card.CaKey), null);   // fDDA is checked in the ODA-only run
 		var fd = t.Read.Stages.Single(s => s.Name == "Dynamic data authentication (fDDA)");
 		Assert.Equal(StageStatus.Pass, fd.Status);
-		Assert.True(t.ArqcVerified);
 	}
 
 	[Fact]

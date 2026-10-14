@@ -31,7 +31,14 @@ namespace TLV_Parser
 			btnRead.Click += (s, e) => ReadCard();
 			btnClear.Click += (s, e) => Clear();
 			btnTransaction.Click += (s, e) => RunTransaction();
-			btnToParser.Click += (s, e) => { if (_last != null) SendToParser?.Invoke(_last.Perso); };
+			btnToParser.Click += (s, e) => { if (_last != null) SendToParser?.Invoke(XemvOf(_last)); };
+			btnXemv.Click += (s, e) => SaveXemv();
+			_tipsButtons.SetToolTip(btnXemv, "Save everything read from the card as XEMV data (every record by its DGI, the FCI, GPO and GET DATA objects).");
+			FillKeyProfiles();
+			cboKeyProfile.SelectedIndexChanged += (s, e) => { if (cboKeyProfile.SelectedItem is KeyProfile p) ApplyProfile(p); else { _profileCvk = ""; _profilePvk = ""; _profileCvcOffset = null; } };
+			Action onKeys = () => { if (IsDisposed) return; if (IsHandleCreated) BeginInvoke(FillKeyProfiles); else FillKeyProfiles(); };
+			KeyProfileStore.Changed += onKeys;
+			Disposed += (s, e) => KeyProfileStore.Changed -= onKeys;
 			btnReport.Click += (s, e) => SaveReport();
 			lblSavedPath.LinkClicked += (s, e) => OpenSavedPath(e);
 			lvStages.SelectedIndexChanged += (s, e) => StageSelected();
@@ -177,8 +184,11 @@ namespace TLV_Parser
 			PreviousAtc = _last?.Image?.PanDigits is { } pan && _lastAtcByPan.TryGetValue(pan, out var prevAtc) ? prevAtc : null,
 			Csu = Hex(txtCsu.Text).Length == 8 ? Hex(txtCsu.Text) : "08800000",
 			OfflinePin = new string(txtPin.Text.Where(char.IsDigit).ToArray()),
-			FirstAc = (FirstAcChoice)Math.Max(0, cboFirstAc.SelectedIndex)
+			FirstAc = (FirstAcChoice)Math.Max(0, cboFirstAc.SelectedIndex),
+			Cvk = _profileCvk, ChipCvvOffset = _profileCvcOffset, Pvk = _profilePvk
 		};
+		private string _profileCvk = "", _profilePvk = "";       // CVK and CVC offset of the chosen key profile, for the CVV / CVC tests
+		private int? _profileCvcOffset;
 
 		// Tests and the harness: the transaction choices without the dropdowns.
 		public void SetTransactionChoices(string offlinePin, FirstAcChoice firstAc, ScriptChoice script = ScriptChoice.None, ScriptTiming timing = ScriptTiming.AfterFinalAc, OdaChoice oda = OdaChoice.Auto)
@@ -304,7 +314,8 @@ namespace TLV_Parser
 						SetBusy(false);
 						if (then != null) { progress.Finish(); then(t.Result); return; }
 						Present(t.Result, reader);
-						progress.Done(_verdictText.Length > 0 ? _verdictText : lblStatus.Text, _verdictStatus);
+						if (t.Result.Read != null) progress.MarkResults(t.Result.Read);
+						progress.Done(ShortVerdict(t.Result.Read) ?? (_verdictText.Length > 0 ? _verdictText : lblStatus.Text), _verdictStatus);
 					});
 				}
 				catch { }
@@ -422,6 +433,7 @@ namespace TLV_Parser
 			string? reader = PickReader();
 			if (reader == null && ConnectOverride == null) return null;
 			var baseOpt = Options();
+			baseOpt.FullRead = true;   // Read Card reads everything; transactions read only what they need
 			var catalog = _parser.Catalog;
 			var o = Execute("Reading the card", reader, (card, iface, onSection) =>
 			{
@@ -449,7 +461,7 @@ namespace TLV_Parser
 				var plan = PlanOverride ?? new TransactionPlan();
 				if (!imkOk) plan.Transaction = false;
 				plan.ApplyTo(keys);
-				return RunTransactionWith(reader, keys, plan.Transaction)?.Txn;
+				return RunTransactionWith(reader, keys, plan.Transaction, plan.OfflineTests)?.Txn;
 			}
 			// Read the card first (nothing on it changes), so the selection box
 			// asks for a PIN only when the CVM list wants one and offers a script
@@ -465,10 +477,16 @@ namespace TLV_Parser
 			}, look =>
 			{
 				if (look.Error != null) { Present(look, reader); return; }
+				if (AutoProfileFor(look.Read) is { } prof)
+				{
+					keys.ImkAc = prof.ImkAc; keys.ImkSmi = prof.ImkSmi.Length > 0 ? prof.ImkSmi : prof.ImkAc; keys.ImkSmc = prof.ImkSmc.Length > 0 ? prof.ImkSmc : prof.ImkAc;
+					keys.Cvk = prof.Cvk; keys.ChipCvvOffset = prof.CvcOffset; keys.Pvk = prof.Pvk;
+					imkOk = keys.ImkAc.Length is 32 or 48;
+				}
 				using var plan = new TransactionPlanForm(reader ?? "the reader", keys, cboOda.Text, cboScript.Text, PlanFacts.From(look.Read), imkOk);
 				if (plan.ShowDialog(this) != DialogResult.OK) { if (look.Read != null) Show(look.Read); return; }
 				plan.Plan.ApplyTo(keys);
-				RunTransactionWith(reader, keys, plan.Plan.Transaction);
+				RunTransactionWith(reader, keys, plan.Plan.Transaction, plan.Plan.OfflineTests);
 			}, bothIfAuto: false);
 			return null;
 		}
@@ -476,12 +494,30 @@ namespace TLV_Parser
 		private LiveTransactionOptions? _lastKeys;   // the options the last transaction actually ran with (after the plan), for the report
 		// The run itself: a transaction, or offline data authentication alone
 		// when the first GENERATE AC was left out of the plan.
-		private RunOutcome? RunTransactionWith(string? reader, LiveTransactionOptions keys, bool transaction = true)
+		// The offline cryptography tests ticked in the selection box, each its own run and verdict.
+		public RunOutcome? RunOfflineTests(string? reader, LiveTransactionOptions keys, IReadOnlyList<string> tests)
 		{
 			_lastKeys = keys;
 			var baseOpt = Options();
 			var catalog = _parser.Catalog;
-			return Execute(transaction ? "Running the transaction" : "Offline data authentication", reader, (card, iface, onSection) =>
+			return Execute("Offline cryptography tests", reader, (card, iface, onSection) =>
+			{
+				var opt = baseOpt.With(iface); opt.OnSection = onSection; opt.OnTrace = onSection == null ? null : _onTrace;
+				var read = OfflineTests.Run(card, opt, keys, catalog, tests, onSection);
+				int passed = read.OfflineTests.Count(t => t.Status == StageStatus.Pass), failed = read.OfflineTests.Count(t => t.Status == StageStatus.Fail);
+				return new RunOutcome { Read = read, Status = $"Offline tests: {passed} passed, {failed} failed, {read.OfflineTests.Count - passed - failed} not applicable or not verified." };
+			});
+		}
+
+		// The transaction (or ODA alone), then on the same card the offline and
+		// CVV tests ticked in the selection box, each with its own verdict.
+		private RunOutcome? RunTransactionWith(string? reader, LiveTransactionOptions keys, bool transaction = true, IReadOnlyList<string>? tests = null)
+		{
+			_lastKeys = keys;
+			var baseOpt = Options();
+			var catalog = _parser.Catalog;
+			bool withTests = tests is { Count: > 0 };
+			return Execute((transaction ? "Running the transaction" : "Offline data authentication") + (withTests ? " and the tests" : ""), reader, (card, iface, onSection) =>
 			{
 				var oc = new RunOutcome();
 				var opt = baseOpt.With(iface); opt.OnSection = onSection; opt.OnTrace = onSection == null ? null : _onTrace;
@@ -494,6 +530,12 @@ namespace TLV_Parser
 						: oc.Txn.ArqcVerified
 						? (oc.Txn.TcVerified ? "Transaction complete: ARQC and TC verified." : "ARQC verified; see the result for the second GENERATE AC.")
 						: "Transaction ran, but the cryptogram did not verify with this IMK-AC.";
+					if (withTests)
+					{
+						OfflineTests.AppendTo(oc.Read, OfflineTests.Run(card, opt, keys, catalog, tests!, onSection));
+						int passed = oc.Read.OfflineTests.Count(t => t.Status == StageStatus.Pass), failed = oc.Read.OfflineTests.Count(t => t.Status == StageStatus.Fail);
+						oc.Status += $" Tests: {passed} passed, {failed} failed.";
+					}
 				}
 				catch (CardReadException ex) { oc.Read = ex.Partial; oc.Read.Warnings.Add(ex.Message); oc.Status = (transaction ? "Transaction stopped: " : "ODA stopped: ") + ex.Message; }
 				return oc;
@@ -537,9 +579,11 @@ namespace TLV_Parser
 			txtTrace.Text = trace.ToString();
 			RenderStages(r, txn);
 
+			AutoProfileFor(r);
 			bool haveImage = r.Perso.Length > "XEMV".Length;
 			cardFace.Show(r.Image);
 			btnToParser.Enabled = haveImage;
+			btnXemv.Enabled = haveImage;
 			btnReport.Enabled = true;
 		}
 
@@ -564,11 +608,74 @@ namespace TLV_Parser
 		// PAN_DD_MM_YYYY_HH_MM_SS_Verdict.docx
 		public string ReportFileName => $"{TransactionReport.MaskPan(_last?.Image?.PanDigits) ?? "card"}_{DateTime.Now:dd_MM_yyyy_HH_mm_ss}_{(_last != null ? TransactionReport.Verdict(_last) : "READ")}.docx";
 
+		// ── Key profiles ─────────────────────────────────────────────────
+		private const string ManualKeys = "Keys typed below", AutoKeys = "Auto: profile matching the card's BIN";
+		public KeyProfileStore KeyProfiles { get; set; } = KeyProfileStore.Current;
+		public void FillKeyProfiles()
+		{
+			object? keep = cboKeyProfile.SelectedItem;
+			cboKeyProfile.Items.Clear();
+			cboKeyProfile.Items.Add(ManualKeys);
+			cboKeyProfile.Items.Add(AutoKeys);
+			foreach (var p in KeyProfiles.Profiles) cboKeyProfile.Items.Add(p);
+			int at = keep is KeyProfile kp ? cboKeyProfile.Items.Cast<object>().ToList().FindIndex(o => o is KeyProfile q && q.Name == kp.Name) : keep as string == ManualKeys ? 0 : -1;
+			cboKeyProfile.SelectedIndex = at >= 0 ? at : KeyProfiles.Profiles.Count > 0 ? 1 : 0;
+		}
+
+		public string KeyProfileChoice => cboKeyProfile.SelectedItem?.ToString() ?? "";
+		public void SelectKeyProfile(string name)
+		{
+			for (int i = 0; i < cboKeyProfile.Items.Count; i++)
+				if (cboKeyProfile.Items[i] is KeyProfile p ? p.Name == name : cboKeyProfile.Items[i] as string == name) { cboKeyProfile.SelectedIndex = i; return; }
+		}
+
+		private void ApplyProfile(KeyProfile p)
+		{
+			_profileCvk = p.Cvk; _profileCvcOffset = p.CvcOffset; _profilePvk = p.Pvk;
+			if (p.ImkAc.Length == 0) return;
+			txtImkAc.Text = p.ImkAc;
+			txtImkSmi.Text = p.ImkSmi.Length > 0 ? p.ImkSmi : p.ImkAc;
+			txtImkSmc.Text = p.ImkSmc.Length > 0 ? p.ImkSmc : p.ImkAc;
+			lblStatus.Text = $"Issuer keys from the profile {p.Name}.";
+		}
+
+		// With "Auto", the profile whose BIN matches the card's PAN fills the keys.
+		private KeyProfile? AutoProfileFor(CardReadResult? r)
+		{
+			if (cboKeyProfile.SelectedItem as string != AutoKeys || r?.Image?.PanDigits is not { } pan) return null;
+			var p = KeyProfiles.ForPan(pan);
+			if (p != null) ApplyProfile(p);
+			return p;
+		}
+
+		// The full XEMV image when the card was read completely, else the AFL image.
+		public static string XemvOf(CardReadResult r) => r.FullPerso.Length > "XEMV".Length ? r.FullPerso : r.Perso;
+
+		private void SaveXemv()
+		{
+			if (_last == null) return;
+			string pan = TransactionReport.MaskPan(_last.Image?.PanDigits) ?? "card";
+			using var dlg = new SaveFileDialog { Filter = "XEMV data (*.txt)|*.txt|All files (*.*)|*.*", FileName = $"{pan}_{DateTime.Now:dd_MM_yyyy_HH_mm_ss}_XEMV", Title = "Save the card data as XEMV", AddExtension = true };
+			if (dlg.ShowDialog(this) != DialogResult.OK) return;
+			try { SaveXemvTo(dlg.FileName); }
+			catch (Exception ex) { AlertForm.Show(FindForm(), "Save XEMV", "The XEMV data could not be saved.", ex.Message); }
+		}
+
+		public void SaveXemvTo(string path)
+		{
+			if (_last == null) return;
+			File.WriteAllText(path, XemvOf(_last));
+			ShowSavedPath(Path.GetDirectoryName(path) ?? "");
+		}
+
+		private int _reportFormat = 1;   // 1 = .docx, 2 = .pdf: the last choice is offered first next time
 		private void SaveReport()
 		{
 			if (_last == null) { lblStatus.Text = "Read a card or run a transaction first."; return; }
-			using var dlg = new SaveFileDialog { Filter = "Word document (*.docx)|*.docx", FileName = ReportFileName, Title = "Save transaction report" };
+			// The user picks the format in the dialog: Word (.docx) or PDF (.pdf).
+			using var dlg = new SaveFileDialog { Filter = "Word document (*.docx)|*.docx|PDF document (*.pdf)|*.pdf", FilterIndex = _reportFormat, FileName = Path.GetFileNameWithoutExtension(ReportFileName), Title = "Save transaction report", AddExtension = true };
 			if (dlg.ShowDialog(this) != DialogResult.OK) return;
+			_reportFormat = dlg.FilterIndex;
 			try { SaveReportTo(dlg.FileName); }
 			catch (Exception ex) { AlertForm.Show(FindForm(), "Report", "The report could not be saved.", ex.Message); }
 		}
@@ -577,7 +684,9 @@ namespace TLV_Parser
 		public void SaveReportTo(string path)
 		{
 			if (_last == null) return;
-			File.WriteAllBytes(path, TransactionReport.Build(_last, _lastTxn, _verdictText, Options(), _lastTxn != null ? _lastKeys ?? TransactionOptions() : null));
+			var keys = _lastTxn != null ? _lastKeys ?? TransactionOptions() : null;
+			bool pdf = Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
+			File.WriteAllBytes(path, pdf ? TransactionReport.BuildPdf(_last, _lastTxn, _verdictText, Options(), keys) : TransactionReport.Build(_last, _lastTxn, _verdictText, Options(), keys));
 			lblStatus.Text = "";
 			ShowSavedPath(Path.GetDirectoryName(path) ?? "");
 		}
@@ -637,6 +746,18 @@ namespace TLV_Parser
 			}
 		}
 
+		// The progress window's last line: the outcome and the names of what failed,
+		// without the reasons (the tree marks each failed step with its reason).
+		public static string? ShortVerdict(CardReadResult? r)
+		{
+			if (r == null) return null;
+			var failed = r.Stages.Where(s => s.Status == StageStatus.Fail).Select(s => s.Name.Split(" (")[0])
+				.Concat(r.Checks.Where(c => c.Status == PvtStatus.Fail).Select(c => (c.Group.Contains(" · ") ? c.Group.Split(" · ")[0] + " · " : "") + c.Id)).ToList();
+			if (failed.Count == 0) return null;
+			string list = string.Join(", ", failed.Take(4)) + (failed.Count > 4 ? $" and {failed.Count - 4} more" : "");
+			return $"FAILED — {failed.Count} problem{(failed.Count == 1 ? "" : "s")}: {list}. Failed steps are marked in red above.";
+		}
+
 		// Every failed stage and failed check with its reason, for the banner tooltip and the operator.
 		public IReadOnlyList<string> FailureReasons { get; private set; } = Array.Empty<string>();
 		public static List<string> FailureList(CardReadResult r)
@@ -691,7 +812,9 @@ namespace TLV_Parser
 
 		public static string ChecksSummary(CardReadResult r)
 		{
-			if (r.Checks.Count == 0) return "No validation checks: the card was not read far enough.";
+			if (r.Checks.Count == 0) return r.OfflineTests.Count > 0
+				? "No validation checks in this run: it ran the offline tests only. Read Card or Run Transaction runs the validation checks."
+				: "No validation checks: the card could not be read far enough to check its data (see the APDU trace for where it stopped).";
 			int pass = r.Checks.Count(c => c.Status == PvtStatus.Pass), fail = r.Checks.Count(c => c.Status == PvtStatus.Fail), warn = r.Checks.Count(c => c.Status == PvtStatus.Warn), na = r.Checks.Count(c => c.Status == PvtStatus.NotApplicable);
 			return $"{r.Checks.Count} validation checks: {pass} passed, {fail} failed, {warn} with observations, {na} not applicable. Select a check for its findings.";
 		}
@@ -714,7 +837,8 @@ namespace TLV_Parser
 		private void CheckSelected()
 		{
 			if (lvChecks.SelectedItems.Count == 0 || lvChecks.SelectedItems[0].Tag is not PvtCheck c) return;
-			lblStageDetail.Text = $"{c.Id} — {c.Description}: {CheckStatusText(c.Status)}" + Environment.NewLine + string.Join("   ", c.Lines.Take(3)) + (c.Lines.Count > 3 ? $"   … {c.Lines.Count - 3} more in the report" : "");
+			lblStageDetail.Text = $"{c.Id} — {c.Description}: {CheckStatusText(c.Status)}" + Environment.NewLine + string.Join(Environment.NewLine, c.Lines.Take(6)) + (c.Lines.Count > 6 ? $"{Environment.NewLine}… {c.Lines.Count - 6} more in the report" : "");
+			_tips.SetToolTip(lblStageDetail, string.Join(Environment.NewLine, c.Lines));
 			lblStageDetail.ForeColor = c.Status is PvtStatus.Fail or PvtStatus.Warn ? StatusColor(AsStage(c.Status)) : UiKit.TextPrimary;
 		}
 
@@ -735,6 +859,7 @@ namespace TLV_Parser
 		// Owner-drawn stage rows: zebra striping, bold stage names, the status
 		// as a coloured pill, the two GENERATE AC rows tinted, the selection framed.
 		private readonly ToolTip _tips = new() { AutoPopDelay = 30000, InitialDelay = 300 };
+		private readonly ToolTip _tipsButtons = new() { AutoPopDelay = 15000, InitialDelay = 400 };
 		private void StyleStageList() { StyleList(lvStages, 1, 2); StyleList(lvChecks, 2, 3); }
 
 		private void StyleList(ListView lvStages, int statusColumn, int resultColumn)
@@ -743,7 +868,7 @@ namespace TLV_Parser
 			{
 				using var b = new SolidBrush(Color.FromArgb(243, 245, 249)); e.Graphics.FillRectangle(b, e.Bounds);
 				using var p = new Pen(UiKit.BorderSubtle); e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-				TextRenderer.DrawText(e.Graphics, e.Header!.Text, new Font("Segoe UI Semibold", 9f, FontStyle.Bold), new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height), UiKit.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+				TextRenderer.DrawText(e.Graphics, e.Header!.Text, UiFonts.Get("Segoe UI Semibold", 9f, FontStyle.Bold), new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height), UiKit.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
 			};
 			lvStages.DrawItem += (s, e) => { };
 			lvStages.DrawSubItem += (s, e) =>
@@ -760,24 +885,40 @@ namespace TLV_Parser
 				var textRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
 				if (e.ColumnIndex == statusColumn)
 				{
-					var size = TextRenderer.MeasureText(e.SubItem!.Text, new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold));
+					var size = TextRenderer.MeasureText(e.SubItem!.Text, UiFonts.Get("Segoe UI Semibold", 8.25f, FontStyle.Bold));
 					var pill = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + (e.Bounds.Height - 18) / 2, Math.Min(e.Bounds.Width - 12, size.Width + 14), 18);
 					using var path = UiKit.Rounded(pill, 9);
 					e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
 					using (var b = new SolidBrush(StatusBack(status))) e.Graphics.FillPath(b, path);
-					TextRenderer.DrawText(e.Graphics, e.SubItem.Text, new Font("Segoe UI Semibold", 8.25f, FontStyle.Bold), pill, StatusColor(status), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+					TextRenderer.DrawText(e.Graphics, e.SubItem.Text, UiFonts.Get("Segoe UI Semibold", 8.25f, FontStyle.Bold), pill, StatusColor(status), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 					return;
 				}
-				var font = e.ColumnIndex == 0 ? new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold) : lvStages.Font;
+				var font = e.ColumnIndex == 0 ? UiFonts.Get("Segoe UI Semibold", 9.5f, FontStyle.Bold) : lvStages.Font;
 				var color = e.ColumnIndex == resultColumn && status == StageStatus.Fail ? StatusColor(StageStatus.Fail) : e.Item.Tag is PvtCheck { Status: PvtStatus.NotApplicable } ? UiKit.TextSecondary : UiKit.TextPrimary;
 				TextRenderer.DrawText(e.Graphics, e.SubItem!.Text, font, textRect, color, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 			};
 		}
 
 		// One line that says what happened, coloured like the worst stage that matters.
-		private static (string Text, StageStatus Status) Verdict(CardReadResult r, LiveTransactionResult? txn)
+		private static (string Text, StageStatus Status) Verdict(CardReadResult r, LiveTransactionResult? txn) => Verdict(r, txn, true);
+
+		private static (string Text, StageStatus Status) Verdict(CardReadResult r, LiveTransactionResult? txn, bool withTests)
 		{
 			if (r.Aid.Length == 0) return ("READ FAILED — " + (r.Warnings.LastOrDefault() ?? "no application selected"), StageStatus.Fail);
+			if (withTests && r.OfflineTests.Count > 0 && (txn != null || r.Checks.Count > 0))
+			{
+				// A transaction with tests: its own verdict, then the tests'.
+				var b = Verdict(r, txn, false);
+				var bad = r.OfflineTests.Where(t => t.Status == StageStatus.Fail).ToList();
+				string tests = bad.Count > 0 ? "TESTS FAILED: " + string.Join(", ", bad.Select(t => t.Label)) : $"tests passed or not applicable ({r.OfflineTests.Count})";
+				return ($"{b.Text} · {tests}", bad.Count > 0 || b.Status == StageStatus.Fail ? StageStatus.Fail : b.Status);
+			}
+			if (withTests && r.OfflineTests.Count > 0)
+			{
+				var failedTests = r.OfflineTests.Where(t => t.Status == StageStatus.Fail).ToList();
+				string list = string.Join(", ", r.OfflineTests.Select(t => $"{t.Label} {(t.Status == StageStatus.Pass ? "passed" : t.Status == StageStatus.Fail ? "FAILED" : t.Status == StageStatus.Warn ? "not verified" : "not applicable")}"));
+				return (failedTests.Count > 0 ? "OFFLINE TESTS FAILED — " + list : "OFFLINE TESTS PASSED — " + list, failedTests.Count > 0 ? StageStatus.Fail : r.OfflineTests.Any(t => t.Status == StageStatus.Pass) ? StageStatus.Pass : StageStatus.Warn);
+			}
 			if (txn is { OdaOnly: true })
 			{
 				var odaStages = r.Stages.Where(s => s.Name.StartsWith("Offline data authentication") || s.Name.StartsWith("Dynamic data authentication") || s.Name.StartsWith("Combined DDA/AC")).ToList();
@@ -870,7 +1011,7 @@ namespace TLV_Parser
 			cboAid.Items.Add(AutoAid);
 			cboAid.SelectedIndex = 0;
 			cardFace.Show(null);
-			btnToParser.Enabled = btnReport.Enabled = false;
+			btnToParser.Enabled = btnReport.Enabled = btnXemv.Enabled = false;
 			_lastTxn = null;
 			lblStatus.Text = "";
 			ShowSavedPath("");

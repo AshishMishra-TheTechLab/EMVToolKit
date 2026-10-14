@@ -23,7 +23,9 @@ namespace TLV_Parser
 		private StatusStrip statusStrip;
 		private SplitContainer splitMain;
 		private ToolStripStatusLabel lblVersion;
-		private TabControl tabs;
+		private ScreenHost tabs;
+		private Label lblScreenTitle, lblScreenDescription;
+		private readonly List<ScreenInfo> _screens = new();
 		private TabPage tabParser;
 		private TabPage tabCompare;
 		private TabPage tabCa;
@@ -155,32 +157,37 @@ namespace TLV_Parser
 			};
 			tabReader.Controls.Add(readerCtrl);
 
-			tabs = new TabControl
-			{
-				Dock = DockStyle.Fill,
-				Appearance = TabAppearance.Normal,
-				SizeMode = TabSizeMode.Fixed,
-				ItemSize = new Size(170, 36),
-				Padding = new Point(18, 6),
-				Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold),
-				DrawMode = TabDrawMode.OwnerDrawFixed
-			};
-			UiKit.StyleTabs(tabs);
-			tabs.TabPages.Add(tabParser);
-			tabs.TabPages.Add(tabCompare);
-			tabs.TabPages.Add(tabCa);
-			tabs.TabPages.Add(tabIpk);         // next to CA: the two halves of one key process
-			tabs.TabPages.Add(tabCert);        // checks the data those keys sign
-			tabs.TabPages.Add(tabValidator);
-			tabs.TabPages.Add(tabReader);      // reads a real card into the same formats the other tabs use
+			// Screens: one page each, chosen from the Screens menu (no tab strip).
+			tabs = new ScreenHost { Dock = DockStyle.Fill, Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold) };
+			RegisterScreen(tabParser, "Data", "Parser", "Parse XEMV / TLV personalisation data into tags, DGIs and records.", Keys.Control | Keys.D1);
+			RegisterScreen(tabCompare, "Data", "Compare", "Compare two data sets side by side.", Keys.Control | Keys.D2);
+			RegisterScreen(tabCa, "Keys and certificates", "CA", "Create a CA key pair and its certificate record.", Keys.Control | Keys.D3);
+			RegisterScreen(tabIpk, "Keys and certificates", "IPK", "Build and sign issuer public key requests.", Keys.Control | Keys.D4);
+			RegisterScreen(tabCert, "Keys and certificates", "Certification", "Check personalisation data against the certification rules.", Keys.Control | Keys.D5);
+			RegisterScreen(tabValidator, "Data", "Data Validation", "Validate data elements against their formats.", Keys.Control | Keys.D6);
+			RegisterScreen(tabReader, "Card", "Card Reader", "Read a card, run transactions and validation checks, and save the report.", Keys.Control | Keys.D7);
+			AddExtraScreens();
+
+			// Title of the open screen, in place of the tab strip.
+			var header = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Canvas, Padding = new Padding(4, 2, 4, 6) };
+			lblScreenTitle = new Label { Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 15f, FontStyle.Bold), ForeColor = Primary, Padding = new Padding(0, 6, 14, 0) };
+			lblScreenDescription = new Label { Dock = DockStyle.Fill, AutoSize = false, Font = new Font("Segoe UI", 9.75f), ForeColor = TextSecondary, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(0, 10, 0, 0) };
+			var accent = new Panel { Dock = DockStyle.Bottom, Height = 3, BackColor = Primary };
+			header.Controls.Add(lblScreenDescription);
+			header.Controls.Add(lblScreenTitle);
+			header.Controls.Add(accent);
+			tabs.SelectedIndexChanged += (s, e) => ScreenChanged();
 
 			var root = new Panel
 			{
 				Dock = DockStyle.Fill,
 				BackColor = Canvas,
-				Padding = new Padding(14, 10, 14, 10)
+				Padding = new Padding(14, 8, 14, 10)
 			};
 			root.Controls.Add(tabs);
+			root.Controls.Add(header);
+			menuStrip.Items.Insert(1, BuildScreensMenu());
+			ScreenChanged();
 
 			this.Controls.Add(root);
 			this.Controls.Add(statusStrip);
@@ -246,15 +253,9 @@ namespace TLV_Parser
 
 			var tools = new ToolStripMenuItem("&Tools");
 			tools.DropDownItems.Add(mk("&Parse", (s, e) => BtnParse_Click(s, e), Keys.F5));
-			tools.DropDownItems.Add(mk("Go to &Parser Tab", (s, e) => tabs.SelectedTab = tabParser, Keys.Control | Keys.D1));
-			tools.DropDownItems.Add(mk("Go to &Compare Tab", (s, e) => tabs.SelectedTab = tabCompare, Keys.Control | Keys.D2));
-			tools.DropDownItems.Add(mk("Go to C&A Tab", (s, e) => tabs.SelectedTab = tabCa, Keys.Control | Keys.D3));
-			tools.DropDownItems.Add(mk("Go to &IPK Tab", (s, e) => tabs.SelectedTab = tabIpk, Keys.Control | Keys.D4));
-			tools.DropDownItems.Add(mk("Go to C&ertification Tab", (s, e) => tabs.SelectedTab = tabCert, Keys.Control | Keys.D5));
-			tools.DropDownItems.Add(mk("Go to &Data Validation Tab", (s, e) => tabs.SelectedTab = tabValidator, Keys.Control | Keys.D6));
-			tools.DropDownItems.Add(mk("Go to Card &Reader Tab", (s, e) => tabs.SelectedTab = tabReader, Keys.Control | Keys.D7));
 
 			var help = new ToolStripMenuItem("&Help");
+			help.DropDownItems.Add(mk("&Glossary", (s, e) => ShowScreen("Glossary")));
 			help.DropDownItems.Add(mk("&About", (s, e) => ShowAboutDialog()));
 			strip.Items.AddRange(new ToolStripItem[] { file, edit, tools, help });
 			return strip;

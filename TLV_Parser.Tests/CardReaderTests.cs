@@ -118,7 +118,7 @@ public class CardReaderTests
 		var r = EmvCardReader.Read(c, new ReadOptions { Interface = ReadInterface.Contact, GetData = false });
 
 		Assert.Contains(c.Received, a => a == SelectApdu(NameHex(EmvCardReader.PseName)));
-		Assert.Contains(r.Warnings, w => w.Contains("known scheme RIDs"));
+		Assert.Contains(r.Warnings, w => w.Contains("AIDs and RIDs of every scheme"));
 		Assert.Equal("contact", r.Interface);
 		Assert.Equal("3900", r.Aip);
 		Assert.Equal("08010100", r.Afl);
@@ -180,7 +180,8 @@ public class CardReaderTests
 				var buttons = AllControls(form).OfType<Button>().GroupBy(b => b.Text).ToDictionary(g => g.Key, g => g.First());
 				Assert.True(buttons["To Parser"].Enabled);
 				buttons["To Parser"].PerformClick();
-				Assert.Equal(r.Perso, toParser);
+				Assert.Equal(CardReaderForm.XemvOf(r), toParser);   // the full image: AFL records plus everything else read
+				Assert.StartsWith("XEMV9102", toParser);
 
 				var boxes = AllControls(form).OfType<RichTextBox>().ToList();
 				Assert.Single(boxes);   // only the APDU trace: the parsed records are shown by "To Parser"
@@ -328,7 +329,7 @@ public class TransactionReportTests
 		Assert.Contains("A0000000031010", xml);                   // AID
 		Assert.Contains(">Visa<", xml);                           // scheme
 		Assert.Contains(">PASS<", xml);                           // verdict is PASS or FAIL
-		Assert.Contains("TRANSACTION APPROVED — test", xml);      // the reason line under it
+		Assert.DoesNotContain("TRANSACTION APPROVED — test", xml);   // the verdict section carries PASS / FAIL only
 		Assert.DoesNotContain("0E4C92", xml);                     // content in black; only fail and warn colours
 		using var sr2 = new StreamReader(zip.GetEntry("word/styles.xml")!.Open());
 		string styles = sr2.ReadToEnd();
@@ -344,7 +345,6 @@ public class TransactionReportTests
 			Assert.Contains($"w:name=\"stage{i}\"", xml);
 			Assert.Contains(System.Security.SecurityElement.Escape(s.Name)!, xml);
 		}
-		Assert.Contains("What this step does", xml);
 		Assert.Contains("GENERATE AC (ARQC + CDA)", xml);         // the APDU trace is in the details
 		Assert.Contains("back to the results table", xml);
 	}
@@ -371,11 +371,13 @@ public class ReportVerdictTests
 		using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(docx));
 		using var reader = new StreamReader(zip.GetEntry("word/document.xml")!.Open());
 		string xml = reader.ReadToEnd();
-		int box = xml.IndexOf("Failed: Cardholder data", StringComparison.Ordinal);
-		Assert.True(box > 0, "the verdict box names the failed stage");
-		string verdictBox = xml.Substring(Math.Max(0, box - 600), 600);
-		Assert.Contains(">FAIL<", verdictBox);   // the headline right above the reason
-		Assert.DoesNotContain(">PASS<", verdictBox);
+		int heading = xml.IndexOf(">Verdict<", StringComparison.Ordinal);
+		int next = xml.IndexOf(">Terminal Details<", heading, StringComparison.Ordinal);
+		string verdictSection = xml.Substring(heading, next - heading);
+		Assert.Contains(">FAIL<", verdictSection);
+		Assert.DoesNotContain(">PASS<", verdictSection);
+		Assert.DoesNotContain("Cardholder", verdictSection);            // no reasons in the verdict section
+		Assert.DoesNotContain("NO SEPARATOR", verdictSection);
 	}
 }
 

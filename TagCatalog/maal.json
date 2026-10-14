@@ -1,5 +1,10 @@
 {
   "_note": "Maal (UAE domestic scheme, RID A000000941) proprietary tags. Names extracted from a Maal debit perso profile (tag/name pairs only). D8 and DF01 need confirmation against the Maal perso spec.",
+  "aids": [],
+  "iad": {"prefixes": ["06", "0F"], "lengths": []},
+  "getData": [],
+  "required": {"contact": ["9F08", "8E"], "contactless": ["57", "9F10", "9F36"]},
+  "recommended": {"contact": ["9F07", "9F0D", "9F0E", "9F0F", "5F28", "9F42"], "contactless": ["9F26", "9F27"]},
   "tags": [
     { "tag": "8C",   "name": "Card Risk Management Data Object List 1 (CDOL1)", "kind": "dol" },
     { "tag": "8D",   "name": "Card Risk Management Data Object List 2 (CDOL2)", "kind": "dol" },
