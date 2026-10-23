@@ -18,32 +18,43 @@ namespace TLV_Parser
 		{
 			Dock = DockStyle.Fill;
 			BackColor = UiKit.Canvas;
-			Font = new Font("Segoe UI", 9.75f);
+			Font = UiFonts.Body;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
 			var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, BackColor = UiKit.Canvas };
-			grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330));
+			UiKit.Themed(grid, c => c.BackColor = Theme.P.Canvas);
+			grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
 			grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-			var left = UiKit.Card();
-			left.Margin = new Padding(0, 0, 10, 0);
-			left.Padding = new Padding(18, 14, 18, 14);
-			List = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 10f), IntegralHeight = false, BackColor = Color.White, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 30 };
+			List = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, Font = UiFonts.Body, IntegralHeight = false, BackColor = Theme.P.Surface, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 34 };
+			UiKit.Themed(List, c => { c.BackColor = Theme.P.Surface; c.Invalidate(); });
+			// Selection uses the same accent bar and tint as the nav rail.
 			List.DrawItem += (s, e) =>
 			{
 				if (e.Index < 0) return;
 				bool sel = (e.State & DrawItemState.Selected) != 0;
-				using (var b = new SolidBrush(sel ? UiKit.SelectionBg : Color.White)) e.Graphics.FillRectangle(b, e.Bounds);
-				if (sel) using (var b = new SolidBrush(UiKit.Primary)) e.Graphics.FillRectangle(b, e.Bounds.X, e.Bounds.Y, 3, e.Bounds.Height);
-				TextRenderer.DrawText(e.Graphics, List.Items[e.Index]?.ToString() ?? "", sel ? UiFonts.Get("Segoe UI Semibold", 10f, FontStyle.Bold) : List.Font,
-					new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height), UiKit.TextPrimary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+				using (var b = new SolidBrush(Theme.P.Surface)) e.Graphics.FillRectangle(b, e.Bounds);
+				if (sel)
+				{
+					var row = new Rectangle(e.Bounds.X + Theme.S.Xs, e.Bounds.Y + 1, e.Bounds.Width - Theme.S.Sm, e.Bounds.Height - 2);
+					e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+					using var path = UiKit.Rounded(row, Theme.R.Button);
+					using (var b = new SolidBrush(Theme.P.AccentSubtle)) e.Graphics.FillPath(b, path);
+					using (var b = new SolidBrush(Theme.P.Accent)) e.Graphics.FillRectangle(b, row.X, row.Y + 5, 3, row.Height - 10);
+				}
+				TextRenderer.DrawText(e.Graphics, List.Items[e.Index]?.ToString() ?? "", sel ? UiFonts.BodyStrong : List.Font,
+					new Rectangle(e.Bounds.X + Theme.S.Md, e.Bounds.Y, e.Bounds.Width - Theme.S.Lg, e.Bounds.Height),
+					sel ? Theme.P.Accent : Theme.P.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
 			};
-			left.Controls.Add(List);
-			left.Controls.Add(new Label { Dock = DockStyle.Top, Height = 28, Text = listCaption, Font = new Font("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption });
+			var left = UiKit.SectionCard(listCaption, out var listBody);
+			left.Margin = new Padding(0, 0, Theme.S.Md, 0);
+			listBody.Padding = new Padding(Theme.S.Xs, Theme.S.Xs, Theme.S.Xs, Theme.S.Sm);
+			listBody.Controls.Add(List);
 
 			var right = UiKit.Card();
 			Stack = UiKit.FormStack(right);
 			UiKit.AddHeader(Stack, editorCaption, "");
-			Buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 58, FlowDirection = FlowDirection.LeftToRight, BackColor = Color.Transparent, Padding = new Padding(24, 10, 24, 6) };
-			Status = new Label { Dock = DockStyle.Bottom, Height = 28, Padding = new Padding(26, 4, 24, 0), ForeColor = UiKit.TextSecondary, Font = new Font("Segoe UI", 9.25f) };
+			Buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 58, FlowDirection = FlowDirection.LeftToRight, BackColor = Color.Transparent, Padding = new Padding(Theme.S.Xl, Theme.S.Sm, Theme.S.Xl, Theme.S.Xs) };
+			Status = new Label { Dock = DockStyle.Bottom, Height = 28, Padding = new Padding(Theme.S.Xl + 2, Theme.S.Xs, Theme.S.Xl, 0), ForeColor = UiKit.TextSecondary, Font = UiFonts.Micro };
 			right.Controls.Add(Buttons);
 			right.Controls.Add(Status);
 			Buttons.SendToBack(); Status.SendToBack();
@@ -61,10 +72,10 @@ namespace TLV_Parser
 			return t;
 		}
 		protected void Row(string label, Control input, int height = 0)
-			=> UiKit.AddRow(Stack, UiKit.FieldBlock(UiKit.FieldLabel(label), input is TextBox tb ? UiKit.InputShell(tb, height > 0 ? height : 40) : input, ""));
+			=> UiKit.AddRow(Stack, UiKit.FieldBlock(UiKit.FieldLabel(label), input is TextBox tb ? UiKit.InputShell(tb, height > 0 ? height : UiKit.ControlHeight) : input, ""));
 		protected void Row2(string l1, TextBox a, string l2, TextBox b, int height = 0)
-			=> UiKit.AddRow(Stack, UiKit.TwoColumns(UiKit.FieldBlock(UiKit.FieldLabel(l1), UiKit.InputShell(a, height > 0 ? height : 40), ""), UiKit.FieldBlock(UiKit.FieldLabel(l2), UiKit.InputShell(b, height > 0 ? height : 40), "")));
-		protected void Say(string text, bool error = false) { Status.Text = text; Status.ForeColor = error ? UiKit.Danger : Color.FromArgb(20, 110, 50); }
+			=> UiKit.AddRow(Stack, UiKit.TwoColumns(UiKit.FieldBlock(UiKit.FieldLabel(l1), UiKit.InputShell(a, height > 0 ? height : UiKit.ControlHeight), ""), UiKit.FieldBlock(UiKit.FieldLabel(l2), UiKit.InputShell(b, height > 0 ? height : UiKit.ControlHeight), "")));
+		protected void Say(string text, bool error = false) { Status.Text = text; Status.ForeColor = Theme.Fg(error ? Theme.Status.Fail : Theme.Status.Pass); }
 
 		protected static List<string> Items(string text) =>
 			Regex.Split(text ?? "", @"[\s,;]+").Select(x => x.Trim().ToUpperInvariant()).Where(x => x.Length > 0).Distinct().ToList();
@@ -228,7 +239,7 @@ namespace TLV_Parser
 			_bins = Field("BINs this profile applies to, for example 476134 541333");
 			_imkAc = Field("32 or 48 hex characters", 48); _imkSmi = Field("32 or 48 hex characters (empty = IMK-AC)", 48); _imkSmc = Field("32 or 48 hex characters (empty = IMK-AC)", 48);
 			_kmc = Field("Card manufacturer key (KMC), 32 or 48 hex characters", 48); _cvk = Field("CVK, 32 hex characters", 48);
-			_cvcOffset = Field("1-based position of the CVC in the track 2 discretionary data", 2);
+			_cvcOffset = Field("position of the CVC in the track 2 discretionary data, 0 = first digit", 2);
 			_pvk = Field("PVK (PIN verification key), 32 hex characters", 48);
 			_notes = Field("Notes");
 			Row("Profile name", _name);
@@ -238,7 +249,7 @@ namespace TLV_Parser
 			Row2("KMC (personalisation secure channel)", _kmc, "CVK (CVV / iCVV)", _cvk);
 			Row2("PVK (PVV)", _pvk, "CVC offset", _cvcOffset);
 			Row("Notes", _notes);
-			_kcv = new Label { AutoSize = true, ForeColor = UiKit.TextSecondary, Font = new Font("Consolas", 9.5f), Margin = new Padding(0, 0, 0, 8) };
+			_kcv = new Label { AutoSize = true, ForeColor = UiKit.TextSecondary, Font = UiFonts.Mono, Margin = new Padding(0, 0, 0, Theme.S.Sm) };
 			UiKit.AddRow(Stack, _kcv);
 			foreach (var t in new[] { _imkAc, _imkSmi, _imkSmc, _kmc, _cvk, _pvk }) t.TextChanged += (s, e) => ShowKcv();
 
@@ -296,13 +307,13 @@ namespace TLV_Parser
 			{
 				Name = _name.Text.Trim(), Scheme = _scheme.SelectedItem as string is { } sc && sc != "(any)" ? sc : "",
 				Bins = Items(_bins.Text), ImkAc = Hex(_imkAc.Text), ImkSmi = Hex(_imkSmi.Text), ImkSmc = Hex(_imkSmc.Text), Kmc = Hex(_kmc.Text), Cvk = Hex(_cvk.Text), Pvk = Hex(_pvk.Text),
-				CvcOffset = int.TryParse(_cvcOffset.Text.Trim(), out int off) && off > 0 ? off : null, Notes = _notes.Text.Trim()
+				CvcOffset = int.TryParse(_cvcOffset.Text.Trim(), out int off) && off >= 0 ? off : null, Notes = _notes.Text.Trim()
 			};
 			string? problem = p.Name.Length == 0 ? "Give the profile a name."
 				: p.ImkAc.Length == 0 && p.Kmc.Length == 0 && p.Cvk.Length == 0 && p.Pvk.Length == 0 ? "Enter at least one key."
 				: p.Bins.FirstOrDefault(b => !b.All(char.IsDigit) || b.Length is < 4 or > 11) is { } bad ? $"BIN {bad} is not 4 to 11 digits."
 				: KeyProfileStore.KeyProblem("IMK-AC", p.ImkAc) ?? KeyProfileStore.KeyProblem("IMK-SMI", p.ImkSmi) ?? KeyProfileStore.KeyProblem("IMK-SMC", p.ImkSmc) ?? KeyProfileStore.KeyProblem("KMC", p.Kmc) ?? KeyProfileStore.KeyProblem("CVK", p.Cvk) ?? KeyProfileStore.KeyProblem("PVK", p.Pvk)
-				?? (_cvcOffset.Text.Trim().Length > 0 && p.CvcOffset == null ? "The CVC offset is a positive number." : null);
+				?? (_cvcOffset.Text.Trim().Length > 0 && p.CvcOffset == null ? "The CVC offset is 0 or more (0 = first digit of the discretionary data)." : null);
 			if (problem != null) { Say(problem, error: true); return false; }
 			if (_current != null && !_current.Name.Equals(p.Name, StringComparison.OrdinalIgnoreCase)) _store.Remove(_current.Name);
 			_store.Upsert(p);
@@ -355,19 +366,23 @@ namespace TLV_Parser
 		private readonly ListView _list;
 		public GlossaryScreen()
 		{
-			Dock = DockStyle.Fill; BackColor = UiKit.Canvas; Font = new Font("Segoe UI", 9.75f);
-			var card = UiKit.Card();
-			card.Padding = new Padding(22, 16, 22, 16);
+			Dock = DockStyle.Fill; BackColor = UiKit.Canvas; Font = UiFonts.Body;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
+			var card = UiKit.SectionCard("Glossary", out var body);
+			body.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
 			_search = UiKit.Field("Search an abbreviation, for example TAC", 60);
+			_search.Font = UiFonts.Body;
 			var shell = UiKit.InputShell(_search);
 			shell.Dock = DockStyle.Top;
-			_list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 10f), HeaderStyle = ColumnHeaderStyle.Nonclickable };
+			_list = new ListView { Dock = DockStyle.Fill, View = View.Details, HeaderStyle = ColumnHeaderStyle.Nonclickable };
 			_list.Columns.Add("Term", 120);
 			_list.Columns.Add("Meaning", 1200);
-			var gap = new Panel { Dock = DockStyle.Top, Height = 12, BackColor = Color.Transparent };
-			card.Controls.Add(_list);
-			card.Controls.Add(gap);
-			card.Controls.Add(shell);
+			// No status column: every row is plain reference text.
+			UiKit.StyleList(_list, -1, _ => Theme.Status.Idle);
+			var gap = new Panel { Dock = DockStyle.Top, Height = Theme.S.Md, BackColor = Color.Transparent };
+			body.Controls.Add(UiKit.Sunken(_list, 1));
+			body.Controls.Add(gap);
+			body.Controls.Add(shell);
 			Controls.Add(card);
 			_search.TextChanged += (s, e) => Fill();
 			Fill();
@@ -407,46 +422,60 @@ namespace TLV_Parser
 			grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 340));
 			grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-			var top = UiKit.Card();
-			top.Margin = new Padding(0, 0, 0, 10);
-			top.Padding = new Padding(24, 16, 24, 14);
+			var top = UiKit.SectionCard("Status word (SW1 SW2)", out var topBody);
+			top.Margin = new Padding(0, 0, 0, Theme.S.Md);
+			topBody.Padding = new Padding(Theme.S.Xl, Theme.S.Md, Theme.S.Xl, Theme.S.Md);
 			var lay = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, BackColor = Color.Transparent };
-			lay.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+			lay.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
 			lay.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 			var left = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.Transparent };
-			left.Controls.Add(new Label { Text = "STATUS WORD (SW1 SW2)", AutoSize = true, Font = UiFonts.Get("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption, Margin = new Padding(0, 0, 0, 10) });
 			_input = UiKit.Field("6988", 6);
-			_input.Font = UiFonts.Get("Consolas", 22f, FontStyle.Bold);
+			_input.Font = UiFonts.MonoHuge;
 			_input.CharacterCasing = CharacterCasing.Upper;
 			var shell = UiKit.InputShell(_input, 60);
 			shell.Dock = DockStyle.None; shell.Width = 240;
 			left.Controls.Add(shell);
-			_code = new Label { AutoSize = true, Font = UiFonts.Get("Segoe UI Semibold", 11f, FontStyle.Bold), ForeColor = UiKit.TextSecondary, Margin = new Padding(0, 14, 0, 0) };
+			_code = new Label { AutoSize = true, Font = UiFonts.Subtitle, ForeColor = UiKit.TextSecondary, Margin = new Padding(0, Theme.S.Lg, 0, 0) };
+			UiKit.Themed(_code, c => c.ForeColor = Theme.P.InkMuted);
 			left.Controls.Add(_code);
 
-			var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, BackColor = Color.Transparent, Padding = new Padding(10, 0, 0, 0), AutoScroll = true };
+			var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, BackColor = Color.Transparent, Padding = new Padding(Theme.S.Md, 0, 0, 0), AutoScroll = true };
 			right.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
 			right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			Label Value() => new Label { AutoSize = true, MaximumSize = new Size(1000, 0), Font = UiFonts.Get("Segoe UI", 10f), ForeColor = UiKit.TextPrimary, Margin = new Padding(0, 4, 0, 8) };
+			Label Value()
+			{
+				var l = new Label { AutoSize = true, MaximumSize = new Size(1000, 0), Font = UiFonts.Body, ForeColor = UiKit.TextPrimary, Margin = new Padding(0, Theme.S.Xs, 0, Theme.S.Sm) };
+				UiKit.Themed(l, c => { if (c.Tag == null) c.ForeColor = Theme.P.Ink; });
+				return l;
+			}
 			void Row(string caption, Label value)
 			{
-				right.Controls.Add(new Label { Text = caption, AutoSize = true, Font = UiFonts.Get("Segoe UI Semibold", 9.5f, FontStyle.Bold), ForeColor = UiKit.LabelCaption, Margin = new Padding(0, 5, 0, 8) });
+				var cap = new Label { Text = caption, AutoSize = true, Font = UiFonts.BodyStrong, ForeColor = UiKit.LabelCaption, Margin = new Padding(0, 5, 0, Theme.S.Sm) };
+				UiKit.Themed(cap, c => c.ForeColor = Theme.P.InkFaint);
+				right.Controls.Add(cap);
 				right.Controls.Add(value);
 			}
 			_category = Value(); _meaning = Value(); _commands = Value(); _cause = Value(); _action = Value(); _source = Value();
-			_meaning.Font = UiFonts.Get("Segoe UI Semibold", 11f, FontStyle.Bold);
+			_meaning.Font = UiFonts.Subtitle;
+			// Meaning and category take the semantic colour, so they opt out of
+			// the plain-ink theme refresh.
+			_meaning.Tag = _category.Tag = "semantic";
 			Row("Meaning", _meaning); Row("Category", _category); Row("Returned by", _commands); Row("Likely cause", _cause); Row("What to do", _action); Row("Reference", _source);
 			lay.Controls.Add(left, 0, 0);
 			lay.Controls.Add(right, 1, 0);
-			top.Controls.Add(lay);
+			topBody.Controls.Add(lay);
 
-			var bottom = UiKit.Card();
-			bottom.Padding = new Padding(18, 12, 18, 12);
-			_list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, BorderStyle = BorderStyle.None, Font = UiFonts.Get("Segoe UI", 9.75f), HeaderStyle = ColumnHeaderStyle.Nonclickable, MultiSelect = false };
+			var bottom = UiKit.SectionCard("All status words (filtered by what you type)", out var listBody);
+			listBody.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
+			_list = new ListView { Dock = DockStyle.Fill, View = View.Details, HeaderStyle = ColumnHeaderStyle.Nonclickable, MultiSelect = false };
 			_list.Columns.Add("SW", 80); _list.Columns.Add("Category", 230); _list.Columns.Add("Meaning", 1100);
+			UiKit.StyleList(_list, 1, item => item.Tag is StatusWord sw
+				? sw.Category == StatusWords.Success ? Theme.Status.Pass
+					: sw.Category == StatusWords.Warning ? Theme.Status.Warn
+					: sw.Category == "Unknown" ? Theme.Status.Idle : Theme.Status.Fail
+				: Theme.Status.Idle);
 			_list.SelectedIndexChanged += (s, e) => { if (_list.SelectedItems.Count > 0 && _list.SelectedItems[0].Tag is StatusWord w) Show(w, w.Code); };
-			bottom.Controls.Add(_list);
-			bottom.Controls.Add(new Label { Dock = DockStyle.Top, Height = 26, Text = "ALL STATUS WORDS (filtered by what you type)", Font = UiFonts.Get("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption });
+			listBody.Controls.Add(UiKit.Sunken(_list, 1));
 
 			grid.Controls.Add(top, 0, 0);
 			grid.Controls.Add(bottom, 0, 1);
@@ -483,7 +512,10 @@ namespace TLV_Parser
 			_meaning.Text = pattern ? StatusWords.Explain(w, sw) : w.Meaning;
 			_category.Text = w.Category;
 			_commands.Text = w.Commands; _cause.Text = w.Cause; _action.Text = w.Action; _source.Text = w.Source;
-			Color c = w.Category == StatusWords.Success ? Color.FromArgb(20, 110, 50) : w.Category == StatusWords.Warning ? Color.FromArgb(130, 80, 0) : w.Category == "Unknown" ? UiKit.TextSecondary : Color.FromArgb(160, 30, 30);
+			Color c = Theme.Bar(
+				w.Category == StatusWords.Success ? Theme.Status.Pass :
+				w.Category == StatusWords.Warning ? Theme.Status.Warn :
+				w.Category == "Unknown" ? Theme.Status.Idle : Theme.Status.Fail);
 			_category.ForeColor = c; _meaning.ForeColor = c;
 		}
 

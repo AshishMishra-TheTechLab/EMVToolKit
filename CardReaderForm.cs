@@ -16,8 +16,8 @@ namespace TLV_Parser
 		// Tests: a scripted card instead of a PC/SC reader.
 		public Func<string, ICardTransport>? ConnectOverride { get; set; }
 		public Func<IReadOnlyList<string>>? ListOverride { get; set; }
+		public Func<IReadOnlyList<CardApplication>, string?>? ApplicationSelectorOverride { get; set; }
 
-		public event Action<string>? SendToParser;
 		private LiveTransactionResult? _lastTxn;
 		private readonly Dictionary<string, int> _lastAtcByPan = new();   // per tab instance: the ATC seen on each card this session   // ATC seen per card, so the next run can check it advanced
 
@@ -31,7 +31,6 @@ namespace TLV_Parser
 			btnRead.Click += (s, e) => ReadCard();
 			btnClear.Click += (s, e) => Clear();
 			btnTransaction.Click += (s, e) => RunTransaction();
-			btnToParser.Click += (s, e) => { if (_last != null) SendToParser?.Invoke(XemvOf(_last)); };
 			btnXemv.Click += (s, e) => SaveXemv();
 			_tipsButtons.SetToolTip(btnXemv, "Save everything read from the card as XEMV data (every record by its DGI, the FCI, GPO and GET DATA objects).");
 			FillKeyProfiles();
@@ -157,7 +156,35 @@ namespace TLV_Parser
 						break;
 				}
 			}
+			ConfigureApplicationSelection(o);
 			return o;
+		}
+
+		private void ConfigureApplicationSelection(ReadOptions options)
+		{
+			string? chosen = options.PreferredAid;
+			options.SelectApplication = applications =>
+			{
+				if (chosen != null && applications.Any(a => a.Aid.Equals(chosen, StringComparison.OrdinalIgnoreCase))) return chosen;
+				chosen = ChooseApplication(applications);
+				return chosen;
+			};
+		}
+
+		private string? ChooseApplication(IReadOnlyList<CardApplication> applications)
+		{
+			if (ApplicationSelectorOverride != null) return ApplicationSelectorOverride(applications);
+
+			string? selected = null;
+			void Prompt()
+			{
+				if (IsDisposed) return;
+				using var dialog = new ApplicationSelectionForm(applications);
+				if (dialog.ShowDialog(FindForm()) == DialogResult.OK) selected = dialog.SelectedAid;
+			}
+
+			if (InvokeRequired) Invoke((Action)Prompt); else Prompt();
+			return selected;
 		}
 
 		// The AID chosen in the Application dropdown, or null for the first listed.
@@ -202,13 +229,12 @@ namespace TLV_Parser
 		// Keeps the Application dropdown in step with what the card listed.
 		private void ShowAids(CardReadResult r)
 		{
-			string? keep = SelectedAid;
 			cboAid.Items.Clear();
 			cboAid.Items.Add(AutoAid);
 			foreach (var aid in r.Aids)
 				cboAid.Items.Add(r.AidLabels.TryGetValue(aid, out var label) && label.Length > 0 ? $"{aid}  ({label})" : aid);
 			cboAid.SelectedIndex = 0;
-			if (keep != null) SelectAid(keep);
+			if (r.Aid.Length > 0) SelectAid(r.Aid);
 		}
 
 		private static string Pad(string s, int len)
@@ -276,8 +302,8 @@ namespace TLV_Parser
 			SetBusy(true);
 			var progress = new TransactionProgressForm(title);
 			progress.Show(FindForm());
-			Action<string> onSection = s => { try { BeginInvoke(() => progress.Step(s)); } catch { } };
-			_onTrace = s => { try { BeginInvoke(() => progress.Line(s)); } catch { } };
+			Action<string> onSection = s => { try { if (!progress.Detached) BeginInvoke(() => { if (!progress.Detached) progress.Step(s); }); } catch { } };
+			_onTrace = s => { try { if (!progress.Detached) BeginInvoke(() => { if (!progress.Detached) progress.Line(s); }); } catch { } };
 			Task.Run(() =>
 			{
 				try
@@ -314,8 +340,11 @@ namespace TLV_Parser
 						SetBusy(false);
 						if (then != null) { progress.Finish(); then(t.Result); return; }
 						Present(t.Result, reader);
-						if (t.Result.Read != null) progress.MarkResults(t.Result.Read);
-						progress.Done(ShortVerdict(t.Result.Read) ?? (_verdictText.Length > 0 ? _verdictText : lblStatus.Text), _verdictStatus);
+						if (!progress.Detached)
+						{
+							if (t.Result.Read != null) progress.MarkResults(t.Result.Read);
+							progress.Done(ShortVerdict(t.Result.Read) ?? (_verdictText.Length > 0 ? _verdictText : lblStatus.Text), _verdictStatus);
+						}
 					});
 				}
 				catch { }
@@ -477,6 +506,11 @@ namespace TLV_Parser
 			}, look =>
 			{
 				if (look.Error != null) { Present(look, reader); return; }
+				if (look.Read != null)
+				{
+					ShowAids(look.Read);
+					SelectAid(look.Read.Aid);
+				}
 				if (AutoProfileFor(look.Read) is { } prof)
 				{
 					keys.ImkAc = prof.ImkAc; keys.ImkSmi = prof.ImkSmi.Length > 0 ? prof.ImkSmi : prof.ImkAc; keys.ImkSmc = prof.ImkSmc.Length > 0 ? prof.ImkSmc : prof.ImkAc;
@@ -582,7 +616,6 @@ namespace TLV_Parser
 			AutoProfileFor(r);
 			bool haveImage = r.Perso.Length > "XEMV".Length;
 			cardFace.Show(r.Image);
-			btnToParser.Enabled = haveImage;
 			btnXemv.Enabled = haveImage;
 			btnReport.Enabled = true;
 		}
@@ -727,7 +760,15 @@ namespace TLV_Parser
 			var failedChecks = r.Checks.Where(c => c.Status == PvtStatus.Fail).ToList();
 			if (failedChecks.Count > 0 && r.Aid.Length > 0)
 			{
-				text += $" — {failedChecks.Count} validation check{(failedChecks.Count == 1 ? "" : "s")} FAILED: " + string.Join("; ", failedChecks.Select(c => $"{c.Id} ({Plain(c.Summary)})"));
+				string failures = $"{failedChecks.Count} validation check{(failedChecks.Count == 1 ? "" : "s")} FAILED: " + string.Join("; ", failedChecks.Select(c => $"{c.Id} ({Plain(c.Summary)})"));
+				// A passing headline under a red banner reads as a contradiction; an already-failing one stays as it is.
+				if (status != StageStatus.Fail)
+				{
+					int dash = text.IndexOf(" — ", StringComparison.Ordinal);
+					string outcome = (dash > 0 ? text.Substring(0, dash) : text).ToLowerInvariant();
+					text = $"VALIDATION FAILED — {outcome}; {failures}";
+				}
+				else text += $" — {failures}";
 				status = StageStatus.Fail;
 			}
 			SetVerdict(text, status);
@@ -742,7 +783,7 @@ namespace TLV_Parser
 			if (FailureReasons.Count > 0 && lvChecks.SelectedItems.Count == 0 && lvStages.SelectedItems.Count == 0)
 			{
 				lblStageDetail.Text = "Failed: " + string.Join("   •   ", FailureReasons.Take(4)) + (FailureReasons.Count > 4 ? $"   … and {FailureReasons.Count - 4} more (see the report)" : "");
-				lblStageDetail.ForeColor = StatusColor(StageStatus.Fail);
+				SetDetailStatus(StageStatus.Fail);
 			}
 		}
 
@@ -771,6 +812,8 @@ namespace TLV_Parser
 		// The validation checks, grouped as the PVT report lists them.
 		private int _resultsView;
 		public int ResultsView => _resultsView;
+		public bool TransactionFlowVisible => stageResultsWell.Visible && lvStages.Visible;
+		public bool ValidationChecksVisible => checkResultsWell.Visible && lvChecks.Visible;
 		public IReadOnlyList<PvtCheck> ShownChecks => lvChecks.Items.Cast<ListViewItem>().Select(i => (PvtCheck)i.Tag!).ToList();
 		private void RenderChecks(CardReadResult r)
 		{
@@ -822,10 +865,11 @@ namespace TLV_Parser
 		private void ShowResultsView(int index)
 		{
 			_resultsView = index;
-			lvStages.Visible = index == 0;
-			lvChecks.Visible = index == 1;
-			if (index == 1) { lblStageDetail.Text = _last != null ? ChecksSummary(_last) : ""; lblStageDetail.ForeColor = UiKit.TextPrimary; if (lvChecks.SelectedItems.Count > 0) CheckSelected(); }
-			else { lblStageDetail.Text = "Select a stage to read its full result; the APDU trace jumps to it."; lblStageDetail.ForeColor = UiKit.TextPrimary; if (lvStages.SelectedItems.Count > 0) StageSelected(); }
+			stageResultsWell.Visible = index == 0;
+			checkResultsWell.Visible = index == 1;
+			if (index == 0) stageResultsWell.BringToFront(); else checkResultsWell.BringToFront();
+			if (index == 1) { lblStageDetail.Text = _last != null ? ChecksSummary(_last) : ""; SetDetailStatus(null); if (lvChecks.SelectedItems.Count > 0) CheckSelected(); }
+			else { lblStageDetail.Text = "Select a stage to read its full result; the APDU trace jumps to it."; SetDetailStatus(null); if (lvStages.SelectedItems.Count > 0) StageSelected(); }
 		}
 
 		public void SelectResultsView(int index) => selectResultsView(index);
@@ -839,64 +883,47 @@ namespace TLV_Parser
 			if (lvChecks.SelectedItems.Count == 0 || lvChecks.SelectedItems[0].Tag is not PvtCheck c) return;
 			lblStageDetail.Text = $"{c.Id} — {c.Description}: {CheckStatusText(c.Status)}" + Environment.NewLine + string.Join(Environment.NewLine, c.Lines.Take(6)) + (c.Lines.Count > 6 ? $"{Environment.NewLine}… {c.Lines.Count - 6} more in the report" : "");
 			_tips.SetToolTip(lblStageDetail, string.Join(Environment.NewLine, c.Lines));
-			lblStageDetail.ForeColor = c.Status is PvtStatus.Fail or PvtStatus.Warn ? StatusColor(AsStage(c.Status)) : UiKit.TextPrimary;
+			SetDetailStatus(c.Status is PvtStatus.Fail or PvtStatus.Warn ? AsStage(c.Status) : null);
 		}
 
-		// The banner: a glyph for the eye, the plain text for tests and the report.
+		// The banner: the headline verdict with the rest of the sentence as the
+		// detail line beneath it.
 		private string _verdictText = "";
 		private StageStatus _verdictStatus = StageStatus.Info;
 		private void SetVerdict(string text, StageStatus status)
 		{
 			_verdictText = text; _verdictStatus = status;
-			string glyph = status switch { StageStatus.Pass => "✔  ", StageStatus.Fail => "✖  ", StageStatus.Warn => "▲  ", _ => "●  " };
-			lblVerdict.Text = glyph + text;
-			lblVerdict.ForeColor = StatusColor(status);
-			lblVerdict.BackColor = StatusBack(status);
-			lblVerdict.AutoEllipsis = true;
-			_tips.SetToolTip(lblVerdict, text);
+			// "VERDICT — detail" splits across the banner's two lines.
+			int split = text.IndexOf(" — ", StringComparison.Ordinal);
+			string headline = split > 0 ? text.Substring(0, split) : text;
+			string detail = split > 0 ? text.Substring(split + 3) : "";
+			verdictBanner.Set(Semantic(status), headline, detail);
+			_tips.SetToolTip(verdictBanner, text);
 		}
 
-		// Owner-drawn stage rows: zebra striping, bold stage names, the status
-		// as a coloured pill, the two GENERATE AC rows tinted, the selection framed.
 		private readonly ToolTip _tips = new() { AutoPopDelay = 30000, InitialDelay = 300 };
 		private readonly ToolTip _tipsButtons = new() { AutoPopDelay = 15000, InitialDelay = 400 };
+
+		// Both lists use the shared table renderer; only the status lookup, the
+		// GENERATE AC row tint and the failure-red result column differ.
 		private void StyleStageList() { StyleList(lvStages, 1, 2); StyleList(lvChecks, 2, 3); }
 
-		private void StyleList(ListView lvStages, int statusColumn, int resultColumn)
+		private void StyleList(ListView lv, int statusColumn, int resultColumn)
 		{
-			lvStages.DrawColumnHeader += (s, e) =>
+			Theme.Status StatusOf(ListViewItem item) => item.Tag switch
 			{
-				using var b = new SolidBrush(Color.FromArgb(243, 245, 249)); e.Graphics.FillRectangle(b, e.Bounds);
-				using var p = new Pen(UiKit.BorderSubtle); e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-				TextRenderer.DrawText(e.Graphics, e.Header!.Text, UiFonts.Get("Segoe UI Semibold", 9f, FontStyle.Bold), new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height), UiKit.TextSecondary, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+				StageResult st => Semantic(st.Status),
+				PvtCheck pc => Semantic(AsStage(pc.Status)),
+				_ => Theme.Status.Idle
 			};
-			lvStages.DrawItem += (s, e) => { };
-			lvStages.DrawSubItem += (s, e) =>
-			{
-				StageStatus status; bool genAc;
-				if (e.Item.Tag is StageResult st) { status = st.Status; genAc = st.Name.Contains("GENERATE AC"); }
-				else if (e.Item.Tag is PvtCheck pc) { status = AsStage(pc.Status); genAc = false; }
-				else { e.DrawDefault = true; return; }
-				bool selected = e.Item.Selected;
-				Color back = selected ? UiKit.SelectionBg : genAc ? Color.FromArgb(247, 250, 255) : e.ItemIndex % 2 == 1 ? Color.FromArgb(250, 251, 253) : Color.White;
-				using (var b = new SolidBrush(back)) e.Graphics.FillRectangle(b, e.Bounds);
-				if (selected && e.ColumnIndex == 0)
-					using (var b = new SolidBrush(UiKit.Primary)) e.Graphics.FillRectangle(b, e.Bounds.X, e.Bounds.Y, 3, e.Bounds.Height);
-				var textRect = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
-				if (e.ColumnIndex == statusColumn)
-				{
-					var size = TextRenderer.MeasureText(e.SubItem!.Text, UiFonts.Get("Segoe UI Semibold", 8.25f, FontStyle.Bold));
-					var pill = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + (e.Bounds.Height - 18) / 2, Math.Min(e.Bounds.Width - 12, size.Width + 14), 18);
-					using var path = UiKit.Rounded(pill, 9);
-					e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-					using (var b = new SolidBrush(StatusBack(status))) e.Graphics.FillPath(b, path);
-					TextRenderer.DrawText(e.Graphics, e.SubItem.Text, UiFonts.Get("Segoe UI Semibold", 8.25f, FontStyle.Bold), pill, StatusColor(status), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-					return;
-				}
-				var font = e.ColumnIndex == 0 ? UiFonts.Get("Segoe UI Semibold", 9.5f, FontStyle.Bold) : lvStages.Font;
-				var color = e.ColumnIndex == resultColumn && status == StageStatus.Fail ? StatusColor(StageStatus.Fail) : e.Item.Tag is PvtCheck { Status: PvtStatus.NotApplicable } ? UiKit.TextSecondary : UiKit.TextPrimary;
-				TextRenderer.DrawText(e.Graphics, e.SubItem!.Text, font, textRect, color, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-			};
+
+			UiKit.StyleList(lv, statusColumn, StatusOf,
+				rowTint: item => item.Tag is StageResult { Name: var n } && n.Contains("GENERATE AC")
+					? Theme.Mix(Theme.P.SurfaceSunken, Theme.P.Accent, 0.06) : null,
+				cellColor: (item, column) =>
+					column == resultColumn && StatusOf(item) == Theme.Status.Fail ? Theme.Fg(Theme.Status.Fail)
+					: item.Tag is PvtCheck { Status: PvtStatus.NotApplicable } ? Theme.P.InkMuted
+					: null);
 		}
 
 		// One line that says what happened, coloured like the worst stage that matters.
@@ -911,6 +938,8 @@ namespace TLV_Parser
 				var b = Verdict(r, txn, false);
 				var bad = r.OfflineTests.Where(t => t.Status == StageStatus.Fail).ToList();
 				string tests = bad.Count > 0 ? "TESTS FAILED: " + string.Join(", ", bad.Select(t => t.Label)) : $"tests passed or not applicable ({r.OfflineTests.Count})";
+				if (bad.Count > 0 && b.Text.StartsWith("TRANSACTION APPROVED", StringComparison.Ordinal))
+					return ($"TESTS FAILED — card approved the transaction; {string.Join(", ", bad.Select(t => t.Label))}", StageStatus.Fail);
 				return ($"{b.Text} · {tests}", bad.Count > 0 || b.Status == StageStatus.Fail ? StageStatus.Fail : b.Status);
 			}
 			if (withTests && r.OfflineTests.Count > 0)
@@ -965,30 +994,43 @@ namespace TLV_Parser
 			StageStatus.Pass => "PASS", StageStatus.Fail => "FAIL", StageStatus.Warn => "WARN", StageStatus.Info => "INFO", _ => "NOT RUN"
 		};
 
-		private static Color StatusColor(StageStatus s) => s switch
+		// The semantic palette lives in Theme; these map the stage enum onto it.
+		internal static Theme.Status Semantic(StageStatus s) => s switch
 		{
-			StageStatus.Pass => Color.FromArgb(20, 110, 50),
-			StageStatus.Fail => Color.FromArgb(160, 30, 30),
-			StageStatus.Warn => Color.FromArgb(130, 80, 0),
-			StageStatus.Info => Color.FromArgb(14, 76, 146),
-			_ => Color.FromArgb(91, 101, 119)
+			StageStatus.Pass => Theme.Status.Pass,
+			StageStatus.Fail => Theme.Status.Fail,
+			StageStatus.Warn => Theme.Status.Warn,
+			StageStatus.Info => Theme.Status.Info,
+			_ => Theme.Status.Idle
 		};
 
-		private static Color StatusBack(StageStatus s) => s switch
+		private static Color StatusColor(StageStatus s) => Theme.Fg(Semantic(s));
+
+		// The colour is resolved on every theme change, so it never keeps the other palette's red.
+		private StageStatus? _detailStatus;
+		private void SetDetailStatus(StageStatus? status)
 		{
-			StageStatus.Pass => Color.FromArgb(209, 242, 220),
-			StageStatus.Fail => Color.FromArgb(252, 215, 215),
-			StageStatus.Warn => Color.FromArgb(255, 243, 205),
-			StageStatus.Info => Color.FromArgb(226, 236, 250),
-			_ => Color.FromArgb(232, 236, 242)
-		};
+			_detailStatus = status;
+			ApplyDetailTheme();
+		}
+
+		// Text and wash come from the same semantic pair, which is tested for contrast in both palettes.
+		private void ApplyDetailTheme()
+		{
+			var back = _detailStatus is { } s ? StatusBack(s) : Theme.P.SurfaceSunken;
+			lblStageDetail.ForeColor = _detailStatus is { } f ? StatusColor(f) : Theme.P.Ink;
+			lblStageDetail.BackColor = back;
+			if (lblStageDetail.Parent is { } well) { well.BackColor = back; well.Invalidate(); }
+		}
+
+		private static Color StatusBack(StageStatus s) => Theme.Bg(Semantic(s));
 
 		// Clicking a stage scrolls the APDU trace to its section.
 		private void StageSelected()
 		{
 			if (lvStages.SelectedItems.Count == 0 || lvStages.SelectedItems[0].Tag is not StageResult s) return;
 			lblStageDetail.Text = $"{s.Name} — {StatusText(s.Status)}: {s.Summary}";
-			lblStageDetail.ForeColor = s.Status is StageStatus.Fail or StageStatus.Warn ? StatusColor(s.Status) : UiKit.TextPrimary;
+			SetDetailStatus(s.Status is StageStatus.Fail or StageStatus.Warn ? s.Status : null);
 			if (s.Evidence.Count == 0) return;
 			int at = txtTrace.Text.IndexOf(s.Evidence[0], StringComparison.Ordinal);
 			if (at < 0) return;
@@ -1003,15 +1045,13 @@ namespace TLV_Parser
 			lvStages.Items.Clear();
 			lvChecks.Items.Clear();
 			_verdictText = "";
-			lblVerdict.Text = "No card read yet";
-			lblVerdict.ForeColor = UiKit.TextSecondary;
-			lblVerdict.BackColor = UiKit.DisabledBg;
+			verdictBanner.Set(Theme.Status.Idle, "No card read yet", "Read a card to see the transaction flow and checks.");
 			lblStageDetail.Text = "";
 			cboAid.Items.Clear();
 			cboAid.Items.Add(AutoAid);
 			cboAid.SelectedIndex = 0;
 			cardFace.Show(null);
-			btnToParser.Enabled = btnReport.Enabled = btnXemv.Enabled = false;
+			btnReport.Enabled = btnXemv.Enabled = false;
 			_lastTxn = null;
 			lblStatus.Text = "";
 			ShowSavedPath("");

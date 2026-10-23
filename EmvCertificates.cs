@@ -8,6 +8,7 @@ namespace TLV_Parser
 	{
 		public string ModulusHex = "";
 		public string ExponentHex = "03";
+		public string Expiry = "";   // MMYY, for a CA key whose expiry is known (published by the scheme); empty otherwise
 		public int Bytes => ModulusHex.Length / 2;
 	}
 
@@ -267,12 +268,15 @@ namespace TLV_Parser
 
 			string embedded = rec.Substring(rec.Length - 42, 40);
 			string expected = HexUtil.Sha1(rec.Substring(2, (nic - 22) * 2) + unHex8);
-			c.Lines.Add($"Hash expected  {expected}");
-			c.Lines.Add($"Hash embedded  {embedded}");
+			c.Lines.Add($"SDAD envelope hash expected  {expected}");
+			c.Lines.Add($"SDAD envelope hash embedded  {embedded}");
 			bool hashOk = expected.Equals(embedded, StringComparison.OrdinalIgnoreCase);
+			c.Lines.Add(hashOk ? "SDAD envelope hash matched" : "! SDAD envelope hash MISMATCH");
 			if (!hashOk) c.Problems.Add("Hash inside the SDAD does not match: wrong ICC key or unpredictable number, or the signature was not made over this data.");
 			bool tdOk = c.HashCode.Equals(expectedHashCode, StringComparison.OrdinalIgnoreCase);
-			c.Lines.Add($"Transaction data hash code {(tdOk ? "matched" : "expected " + expectedHashCode + " — MISMATCH")}");
+			c.Lines.Add(tdOk
+				? "Transaction data hash code matched"
+				: $"! CDA transaction-data hash MISMATCH: signed {c.HashCode}, terminal calculated {expectedHashCode}");
 			if (!tdOk) c.Problems.Add("The transaction data hash code does not cover the PDOL, CDOL and response data the terminal sent and received.");
 			c.Verified = hashOk && tdOk;
 			return c;

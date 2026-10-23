@@ -20,6 +20,21 @@ public class CdaAndLogTests
 	private static string NameHex(string s) => HexUtil.Hex(Encoding.ASCII.GetBytes(s));
 	private static string SelectApdu(string nameHex) => "00A40400" + (nameHex.Length / 2).ToString("X2") + nameHex + "00";
 
+	[Fact]
+	public void Missing_9F4F_is_an_observation_not_an_error()
+	{
+		var read = new CardReadResult
+		{
+			Aid = Aid,
+			Interface = "contact",
+			AppFciRaw = T("6F", T("A5", T("BF0C", T("9F4D", "0B02"))))
+		};
+		read.Image = CardImage.Build(new List<EmvTlvParser.TlvData>(), TagCatalog.Current.FindByAid(Aid));
+		var check = PvtChecks.Run(read, null, TagCatalog.Current).Single(c => c.Id == "R 9F4D 9F4F");
+		Assert.Equal(PvtStatus.Warn, check.Status);
+		Assert.Contains("Observation", check.Summary);
+	}
+
 	private static (string Mod, string Priv) Key(int bits)
 	{
 		var (n, d) = IpkRequestBuilder.GenerateKey(bits, 3);
@@ -201,6 +216,8 @@ public class CdaAndLogTests
 
 		Assert.False(t.CdaVerified1);
 		Assert.Contains(t.Summary, s => s.StartsWith("CDA FAILED on the first GENERATE AC"));
+		Assert.Contains(t.Read.Trace, line => line.Contains("CDA transaction-data hash MISMATCH"));
+		Assert.Contains(t.Read.Trace, line => line.Contains("SDAD envelope hash matched"));
 		Assert.True(t.ArqcVerified);   // the AC recovered from the SDAD is still the card's cryptogram
 	}
 

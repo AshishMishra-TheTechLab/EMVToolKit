@@ -87,11 +87,16 @@ public class PvtChecksTests
 		Assert.StartsWith("TRANSACTION", form.VerdictText);
 		form.SelectResultsView(1);
 		Assert.Equal(1, form.ResultsView);
+		Assert.True(form.ValidationChecksVisible);
+		Assert.False(form.TransactionFlowVisible);
 
 		var bad = new PvtCheck { Id = "GPO 011", Group = "GPO", Description = "All RFU bits of the AIP are zero", Status = PvtStatus.Fail };
 		bad.Lines.Add("✘ RFU bits set: byte 1 80, byte 2 00.");
 		t.Read.Checks.Add(bad);
 		form.Show(t.Read, t);
+		Assert.StartsWith("VALIDATION FAILED", form.VerdictText);
+		Assert.DoesNotContain("TRANSACTION APPROVED", form.VerdictText);
 		Assert.Contains("1 validation check FAILED", form.VerdictText);
+		Assert.True(form.ValidationChecksVisible);
 	}
 }

@@ -176,7 +176,7 @@ namespace TLV_Parser
 	// ── The terminal and issuer host ─────────────────────────────────────
 	public static class TransactionSimulator
 	{
-		public const string Group = "Transactions";
+		public const string Group = "Simulated transactions";   // played against a card the tool models from the prepared data, not a real chip
 
 		private sealed class Session
 		{
@@ -208,7 +208,7 @@ namespace TLV_Parser
 			var list = new List<CheckResult>();
 			if (img.First("8000") == null || img.PanDigits == null)
 			{
-				list.Add(New("T-00", "Transactions").Set(CheckStatus.NotRun, "DGI 8000 or PAN missing: no card to simulate"));
+				list.Add(New("T-00", "Simulated transactions").Set(CheckStatus.NotRun, "DGI 8000 or PAN missing: no card to simulate"));
 				return list;
 			}
 			list.Add(OnlineApproval(img, keys, t));

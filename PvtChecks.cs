@@ -260,6 +260,21 @@ namespace TLV_Parser
 
 				c = C(g, "IssuerPublicKeyCertificate 001", "The issuer public key certificate deciphers and every field is correct");
 				if (img.First("90") == null) Na(c, "no issuer certificate"); else if (r.CaKeyUsed == null) Na(c, "CA key not in the dictionary"); else IssuerCertDetail(c, r, img, Ok, Bad);
+				// The CA key's own expiry, when the CA dictionary knows it (Screens > CA Keys).
+				c = C(g, "CA Key Expiry 001", "The CA public key has not expired");
+				if (img.First("90") == null) Na(c, "no issuer certificate"); else if (r.CaKeyUsed == null) Na(c, "CA key not in the dictionary");
+				else if (ExpiryDate(r.CaKeyUsed.Expiry) is not { } caExp) Na(c, "no expiry recorded for this CA key; add it under Screens > CA Keys");
+				else Expect(c, caExp >= DateTime.Today, $"CA key expires {caExp:MM/yy} ({caExp:yyyy-MM-dd}): still valid.", $"CA key expired on {caExp:yyyy-MM-dd}: terminals no longer hold it, so offline data authentication fails.");
+				c = C(g, "CA Key Expiry 002", "The issuer certificate expires no later than the CA public key");
+				if (img.First("90") == null) Na(c, "no issuer certificate"); else if (r.CaKeyUsed == null) Na(c, "CA key not in the dictionary");
+				else if (ExpiryDate(r.CaKeyUsed.Expiry) is not { } caExp2) Na(c, "no expiry recorded for this CA key; add it under Screens > CA Keys");
+				else
+				{
+					var v = EmvCertificates.VerifyIssuerCert(r.CaKeyUsed, img.First("90")!, img.First("92") ?? "", img.First("9F32") ?? "03", img.PanDigits ?? "");
+					string mmyy = v.RecoveredHex.Length >= 16 ? v.RecoveredHex.Substring(12, 4) : "";
+					if (ExpiryDate(mmyy) is not { } ipkExp) Na(c, "the issuer certificate expiry could not be recovered");
+					else Expect(c, ipkExp <= caExp2, $"Issuer certificate expires {ipkExp:MM/yy}, CA key {caExp2:MM/yy}: within the CA key's life.", $"Issuer certificate expires {ipkExp:MM/yy}, after the CA key ({caExp2:MM/yy}): the certificate outlives the key that signs it.");
+				}
 				c = C(g, "IssuerPublicKeyCertificate 002", "Issuer public key exponent and CA public key index are correct");
 				if (img.First("90") == null) Na(c, "no issuer certificate"); else
 				{
@@ -499,9 +514,11 @@ namespace TLV_Parser
 				LengthRule(C(g, "R 9F44 001", "Application currency exponent (9F44) length"), img.First("9F44"), 1, 1, Ok, Bad, Na);
 				c = C(g, "R 9F4D 9F4F", "Log entry (9F4D) and log format (9F4F) are both present or both absent");
 				bool has4D = Ber.Find(Ber.Find(Ber.Find(Ber.Inner6F(r.AppFciRaw), "A5") ?? "", "BF0C") ?? "", "9F4D") != null, has4F = r.LogFormat.Length > 0 || r.Data.ContainsKey("9F4F");
-				if (!has4D && !has4F) Ok(c, "Neither log entry nor log format is present."); else Expect(c, has4D && has4F, "Both log entry and log format are present.", has4D ? "Log entry present but no log format (9F4F)." : "Log format present but no log entry (9F4D) in the FCI.");
+				if (!has4D && !has4F) Ok(c, "Neither log entry nor log format is present.");
+				else if (has4D && has4F) Ok(c, "Both log entry and log format are present.");
+				else Warn(c, has4D ? "Observation: log entry present but no log format (9F4F)." : "Observation: log format present but no log entry (9F4D) in the FCI.");
 				c = C(g, "R 9F4F 001", "The log format (9F4F) is a correctly formatted DOL");
-				if (!has4F) Na(c, "no 9F4F"); else DolCheck(c, r.LogFormat.Length > 0 ? r.LogFormat : r.Data["9F4F"], "Log format", true, Ok, Bad, Na);
+				if (!has4F) Na(c, "no 9F4F"); else DolCheck(c, r.LogFormat.Length > 0 ? r.LogFormat : r.Data["9F4F"], "Log format", true, Ok, Warn, Na);
 			}
 
 			// ── Consistency ICC / magnetic stripe ─────────────────────────
@@ -777,15 +794,15 @@ namespace TLV_Parser
 			c = C(g, "MagStripe 145", "Track 1 discretionary data fits the track");
 			if (!t.Has1 || !t.Format1Ok) Na(c, "track 1 not usable"); else Expect(c, 1 + t.Pan1.Length + 1 + t.Name.Length + 1 + 7 + t.Dd1.Length <= 79, $"Track 1 payload {1 + t.Pan1.Length + 2 + t.Name.Length + 7 + t.Dd1.Length} of 79 characters.", "Track 1 exceeds 79 characters.");
 			c = C(g, "MagStripe 150", "The CVV field at the given offset of track 2 is 3 digits");
-			if (!t.Has2 || !t.Format2Ok) Na(c, "track 2 not usable"); else if (m.Track2Offset is not { } off) Na(c, "no track 2 CVV offset given"); else Expect(c, off >= 1 && off + 2 <= t.Dd2.Length && t.Dd2.Substring(off - 1, 3).All(char.IsDigit), $"CVV field at track 2 offset {off}: {t.Dd2.Substring(off - 1, Math.Min(3, Math.Max(0, t.Dd2.Length - off + 1)))}.", $"Offset {off} is outside the {t.Dd2.Length}-digit discretionary data of track 2.");
+			if (!t.Has2 || !t.Format2Ok) Na(c, "track 2 not usable"); else if (m.Track2Offset is not { } off) Na(c, "no track 2 CVV offset given"); else Expect(c, off >= 0 && off + 3 <= t.Dd2.Length && t.Dd2.Substring(off, 3).All(char.IsDigit), $"CVV field at track 2 offset {off}: {(off >= 0 && off < t.Dd2.Length ? t.Dd2.Substring(off, Math.Min(3, t.Dd2.Length - off)) : "")}.", $"Offset {off} is outside the {t.Dd2.Length}-digit discretionary data of track 2.");
 			c = C(g, "MagStripe 155", "The CVV field at the given offset of track 1 is 3 digits and equals the CVV on track 2");
 			if (!t.Has1 || !t.Format1Ok) Na(c, "track 1 not usable"); else if (m.Track1Offset is not { } off1) Na(c, "no track 1 CVV offset given");
-			else if (off1 < 1 || off1 + 2 > t.Dd1.Length) Bad(c, $"Offset {off1} is outside the {t.Dd1.Length}-character discretionary data of track 1.");
+			else if (off1 < 0 || off1 + 3 > t.Dd1.Length) Bad(c, $"Offset {off1} is outside the {t.Dd1.Length}-character discretionary data of track 1.");
 			else
 			{
-				string cvv1 = t.Dd1.Substring(off1 - 1, 3);
+				string cvv1 = t.Dd1.Substring(off1, 3);
 				Expect(c, cvv1.All(char.IsDigit), $"CVV field at track 1 offset {off1}: {cvv1}.", $"CVV field at track 1 offset {off1} ({cvv1}) is not 3 digits.");
-				if (m.Track2Offset is { } off2 && t.Has2 && off2 >= 1 && off2 + 2 <= t.Dd2.Length) Expect(c, cvv1 == t.Dd2.Substring(off2 - 1, 3), "Track 1 and track 2 carry the same CVV.", $"Track 1 CVV {cvv1} differs from track 2 CVV {t.Dd2.Substring(off2 - 1, 3)}.");
+				if (m.Track2Offset is { } off2 && t.Has2 && off2 >= 0 && off2 + 3 <= t.Dd2.Length) Expect(c, cvv1 == t.Dd2.Substring(off2, 3), "Track 1 and track 2 carry the same CVV.", $"Track 1 CVV {cvv1} differs from track 2 CVV {t.Dd2.Substring(off2, 3)}.");
 			}
 			c = C(g, "MagStripe 200", "Track framing: the payload is read whether or not the sentinels (% ; ?) and LRC were typed");
 			if (!t.Has2) Na(c, "no track 2"); else
@@ -828,10 +845,10 @@ namespace TLV_Parser
 			if (!t.Has1 || t.Name.Length == 0 || chipName.Length == 0) Na(c, "name missing on track 1 or the chip"); else Expect(c, t.Name.Trim().Equals(chipName, StringComparison.OrdinalIgnoreCase), $"Name \"{t.Name.Trim()}\" is the same on stripe and chip.", $"Stripe name \"{t.Name.Trim()}\" differs from chip 5F20 \"{chipName}\".");
 			c = C(g, "R MagStripe 5", "The CVV on the stripe differs from the iCVV in the chip's track 2 equivalent data (same offset)");
 			if (m.Track2Offset is not { } off) Na(c, "no track 2 CVV offset given"); else if (t.Dd2.Length == 0 || chipDd.Length == 0) Na(c, "discretionary data missing on the stripe or the chip");
-			else if (off < 1 || off + 2 > t.Dd2.Length || off + 2 > chipDd.Length) Bad(c, $"Offset {off} is outside the discretionary data (stripe {t.Dd2.Length} digits, chip {chipDd.Length} digits).");
+			else if (off < 0 || off + 3 > t.Dd2.Length || off + 3 > chipDd.Length) Bad(c, $"Offset {off} is outside the discretionary data (stripe {t.Dd2.Length} digits, chip {chipDd.Length} digits).");
 			else
 			{
-				string cvv = t.Dd2.Substring(off - 1, 3), icvv = chipDd.Substring(off - 1, 3);
+				string cvv = t.Dd2.Substring(off, 3), icvv = chipDd.Substring(off, 3);
 				Note(c, $"Stripe CVV at offset {off}: {cvv}; chip field at offset {off}: {icvv}.");
 				Expect(c, cvv != icvv, "The chip carries a different value (iCVV) from the stripe's CVV, as it must.", "The chip's track 2 carries the same CVV as the stripe: the iCVV is missing, so a chip read could clone the stripe.");
 				Expect(c, cvv.All(char.IsDigit) && icvv.All(char.IsDigit), "Both fields are 3 digits.", "A CVV field is not numeric.");
@@ -839,14 +856,19 @@ namespace TLV_Parser
 			c = C(g, "R MagStripe 6", "The CVV on track 1 differs from the chip's track 1 discretionary data (9F1F) at the same offset");
 			string chipDd1 = img.First("9F1F") is { } t1d && HexUtil.IsHex(t1d) ? System.Text.Encoding.ASCII.GetString(HexUtil.Bytes(t1d)).Trim() : "";
 			if (m.Track1Offset is not { } o1) Na(c, "no track 1 CVV offset given"); else if (!t.Has1 || t.Dd1.Length == 0) Na(c, "no track 1 entered"); else if (chipDd1.Length == 0) Na(c, "the chip carries no track 1 discretionary data (9F1F)");
-			else if (o1 < 1 || o1 + 2 > t.Dd1.Length || o1 + 2 > chipDd1.Length) Bad(c, $"Offset {o1} is outside the discretionary data (stripe {t.Dd1.Length}, chip {chipDd1.Length} characters).");
+			else if (o1 < 0 || o1 + 3 > t.Dd1.Length || o1 + 3 > chipDd1.Length) Bad(c, $"Offset {o1} is outside the discretionary data (stripe {t.Dd1.Length}, chip {chipDd1.Length} characters).");
 			else
 			{
-				string cvv = t.Dd1.Substring(o1 - 1, 3), icvv = chipDd1.Substring(o1 - 1, 3);
+				string cvv = t.Dd1.Substring(o1, 3), icvv = chipDd1.Substring(o1, 3);
 				Note(c, $"Stripe track 1 CVV at offset {o1}: {cvv}; chip 9F1F field at offset {o1}: {icvv}.");
 				Expect(c, cvv != icvv, "The chip's track 1 data carries a different value from the stripe's CVV, as it must.", "The chip's 9F1F carries the same CVV as the stripe track 1.");
 			}
 		}
+
+		// MMYY → the last day of that month; null when absent or malformed.
+		private static DateTime? ExpiryDate(string? mmyy) =>
+			mmyy is { Length: 4 } && mmyy.All(char.IsDigit) && int.Parse(mmyy.Substring(0, 2)) is >= 1 and <= 12 and var mm
+				? new DateTime(2000 + int.Parse(mmyy.Substring(2, 2)), mm, 1).AddMonths(1).AddDays(-1) : null;
 
 		private static string Mask(string pan) => pan.Length > 12 ? pan.Substring(0, 6) + new string('X', pan.Length - 10) + pan.Substring(pan.Length - 4) : pan.Length > 4 ? new string('X', pan.Length - 4) + pan.Substring(pan.Length - 4) : pan;
 		private static string ServiceCode1(char d) => d switch { '1' => "international, no chip", '2' => "international, chip preferred", '5' => "national, no chip", '6' => "national, chip preferred", '7' => "private, no interchange", '9' => "test", _ => "undefined" };
@@ -947,20 +969,22 @@ namespace TLV_Parser
 			return false;
 		}
 
-		// Tags that occur more than once anywhere in a TLV tree.
+		// Tags that occur more than once within one template. Directory entries
+		// (61) legitimately repeat, one per application; each is checked on its own.
 		private static List<string> Duplicates(string hex)
 		{
-			var seen = new Dictionary<string, int>();
+			var dup = new HashSet<string>();
 			void Walk(string h)
 			{
+				var seen = new HashSet<string>();
 				foreach (var (tag, value) in Ber.Walk(h))
 				{
-					seen[tag] = seen.TryGetValue(tag, out var n) ? n + 1 : 1;
-					if ((Convert.ToInt32(tag.Substring(0, 2), 16) & 0x20) != 0 && tag != "61") Walk(value);
+					if (tag != "61" && !seen.Add(tag)) dup.Add(tag);
+					if ((Convert.ToInt32(tag.Substring(0, 2), 16) & 0x20) != 0) Walk(value);
 				}
 			}
 			Walk(hex);
-			return seen.Where(kv => kv.Value > 1).Select(kv => kv.Key).ToList();
+			return dup.ToList();
 		}
 
 		private static bool IsAns(string hex) => HexUtil.Bytes(hex).All(b => b >= 0x20 && b <= 0x7E);

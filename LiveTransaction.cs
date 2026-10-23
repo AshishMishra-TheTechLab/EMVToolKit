@@ -26,17 +26,17 @@ namespace TLV_Parser
 		public bool SecondGenerateAc = true;      // false: stop after the first GENERATE AC and its validation
 		public MagstripeInput? Magstripe;         // stripe data typed by the operator for the magnetic-stripe test cases
 		public string Cvk = "";                   // card verification key (32 hex) for the CVV / CVC tests
-		public int? ChipCvvOffset;                // 1-based position of the iCVV in the chip's track 2 discretionary data (key profile's CVC offset)
+		public int? ChipCvvOffset;                // 0-based position (0 = first digit) of the iCVV in the chip's track 2 discretionary data (key profile's CVC offset)
 		public string Pvk = "", PvvPin = "";      // PIN verification key and the card's PIN, for the PVV tests (the PIN never reaches the report)
 		public string Cvv2 = "";                  // the CVV2 / CVC2 printed on the card, for the CVV2 test
 	}
 
 	// Track 1 and track 2 as read from the magnetic stripe, and where the
-	// CVV sits in the discretionary data (1-based), for the MagStripe checks.
+	// CVV sits in the discretionary data (0-based: 0 = first digit), for the MagStripe checks.
 	public sealed class MagstripeInput
 	{
 		public string Track1 = "", Track2 = "";
-		public int? Track1Offset, Track2Offset;   // 1-based position of the 3-digit CVV in each track's discretionary data
+		public int? Track1Offset, Track2Offset;   // 0-based position (0 = first digit) of the 3-digit CVV in each track's discretionary data
 	}
 
 	public enum FirstAcChoice { TerminalDecision, Arqc, Tc, Aac, ArqcUnableToGoOnline }

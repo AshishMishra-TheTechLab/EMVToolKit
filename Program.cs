@@ -25,6 +25,7 @@ namespace TLV_Parser
 			try
 			{
 				ApplicationConfiguration.Initialize();
+				Theme.Load();
 				// Any error the screens do not catch is logged and shown in the tool's own
 				// dialog; the app stays open instead of falling into the Windows crash dialog.
 				Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

@@ -13,16 +13,14 @@ namespace TLV_Parser
 			base.Dispose(disposing);
 		}
 
-		// ── Design tokens ───────────────────────────────────────────────
-		private static readonly Color Canvas        = Color.FromArgb(244, 246, 250);
-		private static readonly Color CardBg        = Color.White;
-		private static readonly Color BorderSubtle  = Color.FromArgb(226, 231, 238);
-		private static readonly Color Primary       = Color.FromArgb(14, 76, 146);
-		private static readonly Color PrimaryHover  = Color.FromArgb(18, 92, 172);
-		private static readonly Color PrimaryPress  = Color.FromArgb(10, 58, 112);
-		private static readonly Color TextPrimary   = Color.FromArgb(33, 41, 62);
-		private static readonly Color LabelCaption  = Color.FromArgb(140, 149, 165);
-		private static readonly Color InputBg       = Color.FromArgb(250, 251, 253);
+		// Colours come from Theme under the names this screen already used.
+		private static Color Canvas        => Theme.P.Canvas;
+		private static Color CardBg        => Theme.P.Surface;
+		private static Color BorderSubtle  => Theme.P.Line;
+		private static Color Primary       => Theme.P.Accent;
+		private static Color TextPrimary   => Theme.P.Ink;
+		private static Color LabelCaption  => Theme.P.InkFaint;
+		private static Color InputBg       => Theme.P.SurfaceRaised;
 
 		// ── Controls ────────────────────────────────────────────────────
 		private TextBox txtPan;
@@ -37,7 +35,8 @@ namespace TLV_Parser
 		private void InitializeComponent()
 		{
 			this.BackColor = Canvas;
-			this.Font = new Font("Segoe UI", 9.75f);
+			this.Font = UiFonts.Body;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
 			this.AutoScaleMode = AutoScaleMode.Dpi;
 			this.Dock = DockStyle.Fill;
 
@@ -106,8 +105,8 @@ namespace TLV_Parser
 
 			UiKit.AddRow(stack, UiKit.Divider());
 
-			btnValidate = UiKit.PrimaryButton("Validate Data", 150);
-			btnClear    = UiKit.GhostButton("Clear", 90, UiKit.Danger);
+			btnValidate = UiKit.PrimaryButton("Validate Data", 160, Glyph.Check, "Validate the entered data");
+			btnClear    = UiKit.GhostButton("Clear", 96, Glyph.Clear, "Clear the validation form", accent: UiKit.Danger);
 			UiKit.AddRow(stack, UiKit.ButtonRow(btnValidate, btnClear));
 
 			return card;
@@ -116,172 +115,54 @@ namespace TLV_Parser
 		// ── RIGHT: output card ──────────────────────────────────────────
 		private Control BuildOutputCard()
 		{
-			var card = MakeCard();
-
-			var layout = new TableLayoutPanel
-			{
-				Dock = DockStyle.Fill,
-				ColumnCount = 1,
-				RowCount = 2,
-				BackColor = Color.Transparent,
-				Padding = new Padding(22, 14, 22, 14)
-			};
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-			var caption = new Label
-			{
-				Text = "VALIDATION RESULT",
-				Dock = DockStyle.Fill,
-				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-				ForeColor = LabelCaption,
-				TextAlign = ContentAlignment.MiddleLeft,
-				BackColor = Color.Transparent
-			};
+			var card = UiKit.SectionCard("Validation result", out var body);
+			body.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
 
 			txtResult = new RichTextBox
 			{
 				Dock = DockStyle.Fill,
 				ReadOnly = true,
-				Font = new Font("Consolas", 10.5f),
-				BackColor = InputBg,
+				Font = UiFonts.Mono,
+				BackColor = Theme.P.SurfaceSunken,
 				ForeColor = TextPrimary,
 				BorderStyle = BorderStyle.None,
 				DetectUrls = false,
 				WordWrap = true,
 				ScrollBars = RichTextBoxScrollBars.Vertical
 			};
-			var wrap = Bordered(txtResult, 12);
-
-			layout.Controls.Add(caption, 0, 0);
-			layout.Controls.Add(wrap, 0, 1);
-			card.Controls.Add(layout);
+			UiKit.Themed(txtResult, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });
+			body.Controls.Add(UiKit.Sunken(txtResult));
 			return card;
 		}
 
 		// ── UI helpers ──────────────────────────────────────────────────
-		private Label MakeLabel(string text) => new Label
+		private Label MakeLabel(string text)
 		{
-			Text = text,
-			Dock = DockStyle.Fill,
-			Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-			ForeColor = TextPrimary,
-			TextAlign = ContentAlignment.MiddleLeft,
-			BackColor = Color.Transparent,
-			Padding = new Padding(0, 0, 10, 0)
-		};
+			var lbl = UiKit.FieldLabel(text);
+			lbl.AutoSize = false;
+			lbl.Dock = DockStyle.Fill;
+			lbl.TextAlign = ContentAlignment.MiddleLeft;
+			lbl.Padding = new Padding(0, 0, Theme.S.Md, 0);
+			return lbl;
+		}
 
 		private TextBox MakeField(string placeholder, int maxLength)
 		{
-			return new TextBox
-			{
-				Font = new Font("Consolas", 10.25f),
-				BackColor = InputBg,
-				ForeColor = TextPrimary,
-				BorderStyle = BorderStyle.None,
-				PlaceholderText = placeholder,
-				MaxLength = maxLength,
-				Dock = DockStyle.Fill,
-				Margin = new Padding(0, 2, 0, 2)
-			};
+			var tb = UiKit.Field(placeholder, maxLength);
+			tb.Dock = DockStyle.Fill;
+			tb.Margin = new Padding(0, 2, 0, 2);
+			return tb;
 		}
 
 		private Panel WrapInput(Control inner)
 		{
-			var wrap = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = InputBg,
-				Padding = new Padding(10, 9, 10, 9),
-				Margin = new Padding(0, 6, 0, 6)
-			};
-			wrap.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
-			};
-			inner.Dock = DockStyle.Fill;
-			wrap.Controls.Add(inner);
+			var wrap = UiKit.Sunken(inner, Theme.S.Sm);
+			wrap.Margin = new Padding(0, Theme.S.Xs + 2, 0, Theme.S.Xs + 2);
 			return wrap;
 		}
 
-		private Panel Bordered(Control inner, int padding)
-		{
-			var wrap = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = inner.BackColor,
-				Padding = new Padding(padding),
-				Margin = new Padding(0)
-			};
-			wrap.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
-			};
-			inner.Dock = DockStyle.Fill;
-			wrap.Controls.Add(inner);
-			return wrap;
-		}
+		private Panel Bordered(Control inner, int padding) => UiKit.Sunken(inner, padding);
 
-		private Panel MakeCard()
-		{
-			var card = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = CardBg,
-				Margin = new Padding(0)
-			};
-			card.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-			};
-			return card;
-		}
-
-		private Button PrimaryButton(string text, int width)
-		{
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 38,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Primary,
-				ForeColor = Color.White,
-				Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 10, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 0;
-			btn.FlatAppearance.MouseOverBackColor = PrimaryHover;
-			btn.FlatAppearance.MouseDownBackColor = PrimaryPress;
-			return btn;
-		}
-
-		private Button GhostButton(string text, int width)
-		{
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 38,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Color.White,
-				ForeColor = Primary,
-				Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 10, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 1;
-			btn.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 228);
-			btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(245, 248, 252);
-			return btn;
-		}
+		private Panel MakeCard() => UiKit.Card();
 	}
 }

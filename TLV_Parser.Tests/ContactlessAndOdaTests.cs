@@ -371,7 +371,9 @@ public class ContactlessAndOdaTests
 				form.RefreshReaders();
 				var t = form.RunOda();
 				Assert.NotNull(t);
-				Assert.StartsWith("ODA PASSED", form.VerdictText);
+				// The synthetic card has no CVM list and no 9F07, so its validation checks fail.
+				Assert.True(form.VerdictText.StartsWith("VALIDATION FAILED — oda passed"), form.VerdictText);
+				Assert.Contains(t!.Read.Stages, s => s.Name.StartsWith("Offline data authentication") && s.Status == StageStatus.Pass);
 			}
 			catch (Exception ex) { failure = ex; }
 		});

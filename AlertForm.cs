@@ -37,34 +37,48 @@ namespace TLV_Parser
 			ShowInTaskbar = false;
 			StartPosition = FormStartPosition.CenterParent;
 			BackColor = UiKit.Canvas;
-			Font = new Font("Segoe UI", 9.75f);
+			Font = UiFonts.Body;
 
-			var (badge, glyph, caption) = kind switch
+			var (state, glyph, caption) = kind switch
 			{
-				AlertKind.Error => (Color.FromArgb(183, 69, 69), "✖", "SOMETHING WENT WRONG"),
-				AlertKind.Warning => (Color.FromArgb(200, 130, 0), "▲", "PLEASE CHECK"),
-				AlertKind.Question => (UiKit.Primary, "?", "PLEASE CONFIRM"),
-				_ => (UiKit.Primary, "i", "INFORMATION")
+				AlertKind.Error    => (Theme.Status.Fail, Glyph.Fail, "Something went wrong"),
+				AlertKind.Warning  => (Theme.Status.Warn, Glyph.Warn, "Please check"),
+				AlertKind.Question => (Theme.Status.Info, "\uE897",   "Please confirm"),
+				_                  => (Theme.Status.Info, Glyph.Info, "Information")
 			};
+			// Fallbacks when the Windows glyph font is missing.
+			string fallback = kind switch { AlertKind.Error => "✖", AlertKind.Warning => "▲", AlertKind.Question => "?", _ => "i" };
 
-			var card = UiKit.Card();
-			card.Padding = new Padding(22, 18, 22, 16);
-			var cap = new Label { Dock = DockStyle.Top, Height = 30, Text = caption, Font = new Font("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption, TextAlign = ContentAlignment.MiddleLeft };
+			var card = UiKit.SectionCard(caption, out var cardBody);
+			cardBody.Padding = new Padding(Theme.S.Lg, Theme.S.Md, Theme.S.Lg, Theme.S.Md);
 
-			var body = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, BackColor = Color.Transparent, Padding = new Padding(0, 6, 0, 6) };
-			body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+			var body = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, BackColor = Color.Transparent, Padding = new Padding(0, Theme.S.Xs, 0, Theme.S.Sm) };
+			body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
 			body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			var icon = new Panel { Width = 44, Height = 44, Margin = new Padding(0, 2, 0, 0), BackColor = Color.Transparent };
-			icon.Paint += (s, e) =>
+			var icon = new Panel { Width = 40, Height = 40, Margin = new Padding(0, 2, 0, 0), BackColor = Color.Transparent };
+			icon.Paint += (s, e)
+				=>
 			{
 				e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-				using var b = new SolidBrush(badge); e.Graphics.FillEllipse(b, 0, 0, 43, 43);
-				TextRenderer.DrawText(e.Graphics, glyph, new Font("Segoe UI Semibold", kind is AlertKind.Info or AlertKind.Question ? 16f : 15f, FontStyle.Bold), new Rectangle(0, 0, 44, 44), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+				using var b = new SolidBrush(Theme.Bg(state));
+				e.Graphics.FillEllipse(b, 0, 0, 39, 39);
+				bool hasFont = UiFonts.HasIconFont;
+				TextRenderer.DrawText(e.Graphics, hasFont ? glyph : fallback,
+					hasFont ? UiFonts.Icon(16f) : UiFonts.Subtitle,
+					new Rectangle(0, 0, 40, 40), Theme.Bar(state),
+					TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 			};
+			UiKit.Themed(icon, c => c.Invalidate());
 			var text = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Color.Transparent, Margin = new Padding(0), Dock = DockStyle.Fill };
-			text.Controls.Add(new Label { Text = message, AutoSize = true, MaximumSize = new Size(420, 0), Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold), ForeColor = UiKit.TextPrimary, Margin = new Padding(0, 4, 0, 6) });
+			var headline = new Label { Text = message, AutoSize = true, MaximumSize = new Size(420, 0), Font = UiFonts.Subtitle, ForeColor = UiKit.TextPrimary, Margin = new Padding(0, Theme.S.Xs, 0, Theme.S.Xs + 2) };
+			UiKit.Themed(headline, c => c.ForeColor = Theme.P.Ink);
+			text.Controls.Add(headline);
 			if (!string.IsNullOrWhiteSpace(detail))
-				text.Controls.Add(new Label { Text = detail, AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = UiKit.TextSecondary, Margin = new Padding(0, 0, 0, 4) });
+			{
+				var det = new Label { Text = detail, AutoSize = true, MaximumSize = new Size(420, 0), Font = UiFonts.Body, ForeColor = UiKit.TextSecondary, Margin = new Padding(0, 0, 0, Theme.S.Xs) };
+				UiKit.Themed(det, c => c.ForeColor = Theme.P.InkMuted);
+				text.Controls.Add(det);
+			}
 			body.Controls.Add(icon, 0, 0);
 			body.Controls.Add(text, 1, 0);
 
@@ -79,13 +93,13 @@ namespace TLV_Parser
 				_ => new[] { ("OK", DialogResult.OK) }
 			};
 			ButtonTexts = specs.Select(s => s.Item1).ToList();
-			var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, FlowDirection = FlowDirection.RightToLeft, BackColor = Color.Transparent, Padding = new Padding(0, 10, 0, 0) };
+			var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, FlowDirection = FlowDirection.RightToLeft, BackColor = Color.Transparent, Padding = new Padding(0, Theme.S.Md, 0, 0) };
 			var made = new List<Button>();
 			for (int i = specs.Length - 1; i >= 0; i--)
 			{
 				var (label, result) = specs[i];
 				var b = i == 0 ? UiKit.PrimaryButton(label, 110) : UiKit.GhostButton(label, 100);
-				b.Margin = new Padding(8, 0, 0, 0);
+				b.Margin = new Padding(Theme.S.Sm, 0, 0, 0);
 				b.Click += (s, e) => { DialogResult = result; Close(); };
 				row.Controls.Add(b);
 				made.Insert(0, b);
@@ -96,15 +110,18 @@ namespace TLV_Parser
 			CancelButton = specs.Length == 1 ? made[0] : made[cancel.s.Item1 != null ? cancel.i : made.Count - 1];
 			Shown += (s, e) => made[Math.Min(def, made.Count - 1)].Focus();
 
-			card.Controls.Add(body);
-			card.Controls.Add(cap);
-			card.Controls.Add(row);
+			cardBody.Controls.Add(body);
+			cardBody.Controls.Add(row);
 			body.BringToFront();
-			var outer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12), BackColor = UiKit.Canvas };
+			var outer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.S.Md), BackColor = UiKit.Canvas };
+			UiKit.Themed(outer, c => c.BackColor = Theme.P.Canvas);
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
 			outer.Controls.Add(card);
 			Controls.Add(outer);
+			Theme.ApplyChrome(this);
 			ClientSize = new Size(560, 100);
-			Load += (s, e) => { ClientSize = new Size(560, Math.Max(190, cap.Height + body.PreferredSize.Height + row.Height + 24 + 36 + 12)); };
+			// 38px card header + body + buttons + the card and outer padding.
+			Load += (s, e) => ClientSize = new Size(560, Math.Max(196, 38 + body.PreferredSize.Height + row.Height + Theme.S.Xl + Theme.S.Xxl));
 		}
 	}
 

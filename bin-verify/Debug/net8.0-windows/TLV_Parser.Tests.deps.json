@@ -9,7 +9,7 @@
       "TLV_Parser.Tests/1.0.0": {
         "dependencies": {
           "Microsoft.NET.Test.Sdk": "17.11.1",
-          "TLV_Parser": "1.1.2476.491",
+          "TLV_Parser": "1.1.2486.620",
           "xunit": "2.9.2"
         },
         "runtime": {
@@ -331,11 +331,11 @@
           }
         }
       },
-      "TLV_Parser/1.1.2476.491": {
+      "TLV_Parser/1.1.2486.620": {
         "runtime": {
           "TLV_Parser.dll": {
-            "assemblyVersion": "1.1.2476.491",
-            "fileVersion": "1.1.2476.491"
+            "assemblyVersion": "1.1.2486.620",
+            "fileVersion": "1.1.2486.620"
           }
         }
       }
@@ -424,7 +424,7 @@
       "path": "xunit.extensibility.execution/2.9.2",
       "hashPath": "xunit.extensibility.execution.2.9.2.nupkg.sha512"
     },
-    "TLV_Parser/1.1.2476.491": {
+    "TLV_Parser/1.1.2486.620": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

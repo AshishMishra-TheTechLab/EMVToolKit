@@ -119,7 +119,7 @@ namespace TLV_Parser
 			var o = id switch
 			{
 				"CVV-CHIP" => CvvTests.Chip(img?.First("57"), img?.First("9F1F"), keys.Cvk, keys.ChipCvvOffset, r.Interface == "contactless"),
-				"CVV-MAG" => CvvTests.Magstripe(keys.Magstripe, keys.Cvk, img?.PanDigits, keys.ChipCvvOffset),
+				"CVV-MAG" => CvvTests.Magstripe(keys.Magstripe, keys.Cvk, img?.PanDigits),
 				"CVV2" => CvvTests.Cvv2(img?.PanDigits, img?.Expiry, keys.Cvv2, keys.Cvk),
 				"PVV-CHIP" => CvvTests.PvvChip(img?.First("57"), keys.Pvk, keys.PvvPin),
 				_ => CvvTests.PvvMagstripe(keys.Magstripe, keys.Pvk, keys.PvvPin)
@@ -223,7 +223,12 @@ namespace TLV_Parser
 			var second = r.Stages.LastOrDefault(s => s.Name.StartsWith("Second GENERATE AC"));
 			if (second == null || second.Status == StageStatus.NotRun) return (r, StageStatus.Fail, "No second GENERATE AC: " + (second?.Summary ?? "the transaction stopped before it."));
 			if (!t.Cid2.StartsWith("4")) return (r, StageStatus.Fail, $"The card returned {LiveTransaction.CidName(t.Cid2)} on the second GENERATE AC, so it was not signed with CDA. Check the issuer authentication (ARPC).");
-			if (!t.CdaVerified2) return (r, StageStatus.Fail, "The second GENERATE AC carried no valid CDA signature: " + second.Summary);
+			if (!t.CdaVerified2)
+			{
+				string detail = t.Summary.LastOrDefault(s => s.StartsWith("CDA FAILED on the second GENERATE AC", StringComparison.OrdinalIgnoreCase))
+					?? second.Summary;
+				return (r, StageStatus.Fail, detail);
+			}
 			return (r, StageStatus.Pass, "CDA on the second GENERATE AC passed: the TC is signed and the signature verifies with the ICC key.");
 		}
 

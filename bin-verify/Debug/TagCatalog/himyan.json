@@ -1,0 +1,9 @@
+{
+  "_note": "Himyan (RID A000000884) proprietary tags. Not yet sourced: run the extractor on a Himyan perso XML and paste the tag/name pairs here. Until then proprietary tags show as scheme-specific/unnamed.",
+  "aids": [],
+  "iad": {"prefixes": [], "lengths": []},
+  "getData": [],
+  "required": {"contact": ["9F08", "8E"], "contactless": ["57", "9F10", "9F36"]},
+  "recommended": {"contact": ["9F07", "9F0D", "9F0E", "9F0F", "5F28", "9F42"], "contactless": ["9F26", "9F27"]},
+  "tags": []
+}

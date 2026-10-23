@@ -13,18 +13,16 @@ namespace TLV_Parser
 			base.Dispose(disposing);
 		}
 
-		// ── Design tokens (kept in sync with the other forms) ───────────
-		private static readonly Color Canvas        = Color.FromArgb(244, 246, 250);
-		private static readonly Color CardBg        = Color.White;
-		private static readonly Color BorderSubtle  = Color.FromArgb(226, 231, 238);
-		private static readonly Color Primary       = Color.FromArgb(14, 76, 146);
-		private static readonly Color PrimaryHover  = Color.FromArgb(18, 92, 172);
-		private static readonly Color PrimaryPress  = Color.FromArgb(10, 58, 112);
-		private static readonly Color Danger        = Color.FromArgb(183, 69, 69);
-		private static readonly Color TextPrimary   = Color.FromArgb(33, 41, 62);
-		private static readonly Color TextSecondary = Color.FromArgb(107, 117, 132);
-		private static readonly Color LabelCaption  = Color.FromArgb(140, 149, 165);
-		private static readonly Color InputBg       = Color.FromArgb(250, 251, 253);
+		// Colours come from Theme under the names this screen already used.
+		private static Color Canvas        => Theme.P.Canvas;
+		private static Color CardBg        => Theme.P.Surface;
+		private static Color BorderSubtle  => Theme.P.Line;
+		private static Color Primary       => Theme.P.Accent;
+		private static Color Danger        => Theme.P.FailBar;
+		private static Color TextPrimary   => Theme.P.Ink;
+		private static Color TextSecondary => Theme.P.InkMuted;
+		private static Color LabelCaption  => Theme.P.InkFaint;
+		private static Color InputBg       => Theme.P.SurfaceRaised;
 
 		// ── Controls ────────────────────────────────────────────────────
 		private ComboBox cboScheme;
@@ -47,9 +45,10 @@ namespace TLV_Parser
 		private void InitializeComponent()
 		{
 			this.BackColor = Canvas;
-			this.Font = new Font("Segoe UI", 9.75f);
+			this.Font = UiFonts.Body;
 			this.AutoScaleMode = AutoScaleMode.Dpi;
 			this.Dock = DockStyle.Fill;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
 
 			// Left: form card.  Right: output card.
 			var split = new SplitContainer
@@ -131,9 +130,9 @@ namespace TLV_Parser
 
 			UiKit.AddRow(stack, UiKit.Divider());
 
-			btnGenerate = UiKit.PrimaryButton("Generate CA", 140);
-			btnSave     = UiKit.GhostButton("Save Record…", 130);
-			btnClear    = UiKit.GhostButton("Clear", 90, UiKit.Danger);
+			btnGenerate = UiKit.PrimaryButton("Generate CA", 150, Glyph.Create, "Generate the CA key and certificate record");
+			btnSave     = UiKit.GhostButton("Save Record…", 142, Glyph.Save, "Save the generated CA record");
+			btnClear    = UiKit.GhostButton("Clear", 96, Glyph.Clear, "Clear the CA form", accent: UiKit.Danger);
 			// Fixed proportions so the three actions stay on one line.
 			UiKit.AddRow(stack, UiKit.ButtonGrid((btnGenerate, 40f), (btnSave, 37f), (btnClear, 23f)));
 
@@ -164,7 +163,7 @@ namespace TLV_Parser
 			{
 				Text = "CA KEY DETAILS",
 				Dock = DockStyle.Fill,
-				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
+				Font = UiFonts.Caption,
 				ForeColor = LabelCaption,
 				TextAlign = ContentAlignment.MiddleLeft,
 				BackColor = Color.Transparent
@@ -174,8 +173,8 @@ namespace TLV_Parser
 			{
 				Dock = DockStyle.Fill,
 				ReadOnly = true,
-				Font = new Font("Consolas", 10.25f),
-				BackColor = InputBg,
+				Font = UiFonts.Mono,
+				BackColor = Theme.P.SurfaceSunken,
 				ForeColor = TextPrimary,
 				BorderStyle = BorderStyle.None,
 				DetectUrls = false,
@@ -195,7 +194,7 @@ namespace TLV_Parser
 		{
 			Text = text,
 			Dock = DockStyle.Fill,
-			Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
+			Font = UiFonts.BodyStrong,
 			ForeColor = TextPrimary,
 			TextAlign = ContentAlignment.MiddleLeft,
 			BackColor = Color.Transparent,
@@ -206,7 +205,7 @@ namespace TLV_Parser
 		{
 			return new TextBox
 			{
-				Font = new Font("Consolas", 10.25f),
+				Font = UiFonts.Mono,
 				BackColor = InputBg,
 				ForeColor = TextPrimary,
 				BorderStyle = BorderStyle.None,
@@ -236,83 +235,8 @@ namespace TLV_Parser
 			return wrap;
 		}
 
-		private Panel Bordered(Control inner, int padding)
-		{
-			var wrap = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = inner.BackColor,
-				Padding = new Padding(padding),
-				Margin = new Padding(0)
-			};
-			wrap.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
-			};
-			inner.Dock = DockStyle.Fill;
-			wrap.Controls.Add(inner);
-			return wrap;
-		}
+		private Panel Bordered(Control inner, int padding) => UiKit.Sunken(inner, padding);
 
-		private Panel MakeCard()
-		{
-			var card = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = CardBg,
-				Margin = new Padding(0)
-			};
-			card.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-			};
-			return card;
-		}
-
-		private Button PrimaryButton(string text, int width)
-		{
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 38,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Primary,
-				ForeColor = Color.White,
-				Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 10, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 0;
-			btn.FlatAppearance.MouseOverBackColor = PrimaryHover;
-			btn.FlatAppearance.MouseDownBackColor = PrimaryPress;
-			return btn;
-		}
-
-		private Button GhostButton(string text, int width)
-		{
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 38,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Color.White,
-				ForeColor = Primary,
-				Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 10, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 1;
-			btn.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 228);
-			btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(245, 248, 252);
-			return btn;
-		}
+		private Panel MakeCard() => UiKit.Card();
 	}
 }

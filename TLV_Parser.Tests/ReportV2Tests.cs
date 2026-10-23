@@ -137,8 +137,11 @@ public class InterfaceAndPlanTests
 		t.Read.Checks.Add(bad);
 		using var form = new CardReaderForm();
 		form.Show(t.Read, t);
+		Assert.StartsWith("VALIDATION FAILED", form.VerdictText);
+		Assert.DoesNotContain("TRANSACTION APPROVED", form.VerdictText);
 		Assert.Contains("1 validation check FAILED: GPO 011 (RFU bits set: byte 1 80, byte 2 00.)", form.VerdictText);
 		Assert.Equal(1, form.ResultsView);                       // switched to the checks, the failed one in view
+		Assert.True(form.ValidationChecksVisible);
 		Assert.Single(form.FailureReasons);
 		Assert.Contains("GPO 011 — All RFU bits of the AIP are zero: RFU bits set", form.FailureReasons[0]);
 	}
@@ -542,17 +545,17 @@ public class MagstripeCheckTests
 	{
 		// Chip track 2: 5413330000000019 D 3010 201 1519250 F → stripe CVV field at offset 1 is 987, chip iCVV field 151.
 		var card = new ContactlessAndOdaTests.PayPassCard();
-		var t = Run(card, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 1, Track2Offset = 1 });
+		var t = Run(card, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 0, Track2Offset = 0 });
 		foreach (var id in new[] { "MagStripe 010", "MagStripe 020", "MagStripe 030", "MagStripe 035", "MagStripe 040", "MagStripe 045", "MagStripe 050", "MagStripe 110", "MagStripe 120", "MagStripe 140", "MagStripe 145", "MagStripe 150", "MagStripe 155", "MagStripe 200", "MagStripe 310", "R MagStripe 1", "R MagStripe 2", "R MagStripe 3", "R MagStripe 4", "R MagStripe 5" })
 			Assert.True(Check(t, id).Status == PvtStatus.Pass, id + ": " + Check(t, id).Summary);
-		Assert.Contains(Check(t, "R MagStripe 5").Lines, l => l.Contains("Stripe CVV at offset 1: 987; chip field at offset 1: 151"));
+		Assert.Contains(Check(t, "R MagStripe 5").Lines, l => l.Contains("Stripe CVV at offset 0: 987; chip field at offset 0: 151"));
 		Assert.Equal(PvtStatus.NotApplicable, Check(t, "R MagStripe 6").Status);   // this card carries no 9F1F
 
 		var with1F = new ContactlessAndOdaTests.PayPassCard(track1Dd: "1519250");   // chip track 1 data holds the iCVV field 151
-		var t1 = Run(with1F, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 1, Track2Offset = 1 });
+		var t1 = Run(with1F, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 0, Track2Offset = 0 });
 		Assert.Equal(PvtStatus.Pass, Check(t1, "R MagStripe 6").Status);
 		var clone = new ContactlessAndOdaTests.PayPassCard(track1Dd: "9879250");
-		var t2 = Run(clone, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 1, Track2Offset = 1 });
+		var t2 = Run(clone, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 0, Track2Offset = 0 });
 		Assert.Equal(PvtStatus.Fail, Check(t2, "R MagStripe 6").Status);
 	}
 
@@ -560,14 +563,14 @@ public class MagstripeCheckTests
 	public void A_chip_carrying_the_stripe_CVV_instead_of_an_iCVV_fails_and_a_different_PAN_fails()
 	{
 		var card = new ContactlessAndOdaTests.PayPassCard();
-		var t = Run(card, new MagstripeInput { Track2 = ";5413330000000019=30102011519250?", Track2Offset = 1 });   // same field as the chip
+		var t = Run(card, new MagstripeInput { Track2 = ";5413330000000019=30102011519250?", Track2Offset = 0 });   // same field as the chip
 		Assert.Equal(PvtStatus.Fail, Check(t, "R MagStripe 5").Status);
 		Assert.Contains("iCVV is missing", Check(t, "R MagStripe 5").Summary);
 		Assert.Equal(PvtStatus.NotApplicable, Check(t, "MagStripe 020").Status);   // no track 1 typed
 		Assert.Contains("Re-encode the magnetic stripe", PvtChecks.Suggestion(new PvtCheck { Id = "MagStripe 010" }));
 
 		var other = new ContactlessAndOdaTests.PayPassCard();
-		var t2 = Run(other, new MagstripeInput { Track2 = ";5413330000000027=30102019879250?", Track2Offset = 1 });
+		var t2 = Run(other, new MagstripeInput { Track2 = ";5413330000000027=30102019879250?", Track2Offset = 0 });
 		Assert.Equal(PvtStatus.Fail, Check(t2, "R MagStripe 1").Status);
 		Assert.Equal(PvtStatus.Pass, Check(t2, "MagStripe 050").Status);          // 5413330000000027 is Luhn-valid
 		Assert.Equal("FAIL", TransactionReport.Verdict(t2.Read));
@@ -581,7 +584,7 @@ public class MagstripeCheckTests
 		Assert.DoesNotContain(t.Read.Checks, c => c.Group.StartsWith("Magstripe"));
 		Assert.DoesNotContain(t.Read.Checks, c => c.Id is "PIN" or "Check MAC Key" or "Check ENC Key" or "TEMPLATE CHK" or "CompareChipEmb");
 		Assert.All(t.Read.Checks, c => Assert.StartsWith("Contactless · ", c.Group));
-		var with = Run(new ContactlessAndOdaTests.PayPassCard(), new MagstripeInput { Track2 = ";5413330000000019=30102019879250?", Track2Offset = 1 });
+		var with = Run(new ContactlessAndOdaTests.PayPassCard(), new MagstripeInput { Track2 = ";5413330000000019=30102019879250?", Track2Offset = 0 });
 		Assert.Contains(with.Read.Checks, c => c.Group == "Magstripe · tracks");
 		Assert.Contains(with.Read.Checks, c => c.Group == "Magstripe · against chip");
 	}

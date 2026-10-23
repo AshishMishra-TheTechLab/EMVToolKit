@@ -12,7 +12,7 @@ namespace TLV_Parser
 		public string Pin = "";                  // PIN typed in the selection box (empty: keep the one on the tab)
 		public ScriptChoice? ScriptOverride;     // the script the card's state calls for, when none was chosen on the tab
 		public string Track1 = "", Track2 = "";
-		public int? Track1Offset, Track2Offset;  // 1-based position of the 3-digit CVV in each track's discretionary data
+		public int? Track1Offset, Track2Offset;  // 0-based position (0 = first digit) of the 3-digit CVV in each track's discretionary data
 		public List<string> OfflineTests = new(); // offline cryptography tests (OfflineTests.All ids); when any is ticked the run is these tests
 		public string Cvk = "";                   // CVK typed for the CVV / CVC tests (empty: the key profile's)
 		public int? ChipCvvOffset;                // iCVV offset in the chip's track 2 discretionary data
@@ -92,15 +92,22 @@ namespace TLV_Parser
 			StartPosition = FormStartPosition.CenterParent;
 			ClientSize = new Size(640, 960);
 			BackColor = UiKit.Canvas;
-			Font = new Font("Segoe UI", 9.75f);
+			Font = UiFonts.Body;
+			Theme.ApplyChrome(this);
 
 			var card = UiKit.Card();
 			card.Padding = new Padding(22, 16, 22, 14);
 			var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Color.Transparent };
 			stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-			stack.Controls.Add(new Label { Text = "TRANSACTIONS TO RUN", AutoSize = true, Font = new Font("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption, Margin = new Padding(0, 0, 0, 2) });
-			stack.Controls.Add(new Label { Text = $"Card in {reader}. Untick what this run should leave out.", AutoSize = true, ForeColor = UiKit.TextSecondary, Margin = new Padding(0, 0, 0, 10), MaximumSize = new Size(580, 0) });
+			var planCaption = UiKit.SectionCaption("Transactions to run");
+			planCaption.AutoSize = true;
+			planCaption.Margin = new Padding(0, 0, 0, 2);
+			stack.Controls.Add(planCaption);
+			var planHint = UiKit.Hint($"Card in {reader}. Untick what this run should leave out.");
+			planHint.Margin = new Padding(0, 0, 0, Theme.S.Md);
+			planHint.MaximumSize = new Size(580, 0);
+			stack.Controls.Add(planHint);
 
 			bool odaChosen = keys.Oda != OdaChoice.None;
 			_scriptChosen = keys.Script != ScriptChoice.None;
@@ -132,11 +139,15 @@ namespace TLV_Parser
 			foreach (var c in new Control[] { _oda, _pin, pinRow, _firstAc, _issuerAuth, _secondAc, _script, _mag }) stack.Controls.Add(c);
 
 			// Offline cryptography tests: when any is ticked, the run is these tests, each with its own verdict.
-			stack.Controls.Add(new Label { Text = "OFFLINE CRYPTOGRAPHY TESTS (run after the transaction, each with its own verdict)", AutoSize = true, Font = UiFonts.Get("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption, Margin = new Padding(0, 12, 0, 6) });
+			var cryptoCaption = UiKit.SectionCaption("Offline cryptography tests");
+			cryptoCaption.AutoSize = true;
+			cryptoCaption.Margin = new Padding(0, Theme.S.Md, 0, 0);
+			stack.Controls.Add(cryptoCaption);
+			stack.Controls.Add(UiKit.Hint("Run after the transaction, each with its own verdict."));
 			var testRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, BackColor = Color.Transparent, MaximumSize = new Size(590, 0), Margin = new Padding(0, 0, 0, 6) };
 			foreach (var (id, name, description) in OfflineTests.All)
 			{
-				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, 16, 4), Font = UiFonts.Get("Segoe UI", 9.75f), BackColor = Color.Transparent };
+				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, Theme.S.Lg, Theme.S.Xs), Font = UiFonts.Body, BackColor = Color.Transparent };
 				_tips.SetToolTip(cb, description);
 				_testBoxes.Add(cb);
 				testRow.Controls.Add(cb);
@@ -144,11 +155,15 @@ namespace TLV_Parser
 			stack.Controls.Add(testRow);
 
 			// Card verification value tests: CVK from the key profile, editable here.
-			stack.Controls.Add(new Label { Text = "CVV / PVV TESTS (run after the transaction, each with its own verdict)", AutoSize = true, Font = UiFonts.Get("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption, Margin = new Padding(0, 8, 0, 6) });
+			var cvvCaption = UiKit.SectionCaption("CVV / PVV tests");
+			cvvCaption.AutoSize = true;
+			cvvCaption.Margin = new Padding(0, Theme.S.Sm, 0, 0);
+			stack.Controls.Add(cvvCaption);
+			stack.Controls.Add(UiKit.Hint("Run after the transaction, each with its own verdict."));
 			var cvvRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, BackColor = Color.Transparent, MaximumSize = new Size(590, 0), Margin = new Padding(0, 0, 0, 4) };
 			foreach (var (id, name, description) in CvvTests.All)
 			{
-				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, 16, 4), Font = UiFonts.Get("Segoe UI", 9.75f), BackColor = Color.Transparent };
+				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, Theme.S.Lg, Theme.S.Xs), Font = UiFonts.Body, BackColor = Color.Transparent };
 				_tips.SetToolTip(cb, description);
 				_cvvBoxes.Add(cb);
 				cvvRow.Controls.Add(cb);
@@ -156,11 +171,11 @@ namespace TLV_Parser
 			stack.Controls.Add(cvvRow);
 			_cvk = UiKit.Field("32 hex (from the issuer key profile)", 32);
 			_cvk.Text = keys.Cvk;
-			_chipOffset = UiKit.Field("position in the chip track 2 discretionary data", 2);
+			_chipOffset = UiKit.Field("1 = first digit after service code", 2);
 			_chipOffset.Text = keys.ChipCvvOffset?.ToString() ?? "";
 			var cvvKeys = UiKit.TwoColumns(
 				UiKit.FieldBlock(UiKit.FieldLabel("CVK"), UiKit.InputShell(_cvk), ""),
-				UiKit.FieldBlock(UiKit.FieldLabel("iCVV offset, chip track 2 (optional)"), UiKit.InputShell(_chipOffset), ""));
+				UiKit.FieldBlock(UiKit.FieldLabel("Chip iCVV offset (optional, from 0)"), UiKit.InputShell(_chipOffset), "0 = the first discretionary digit after tag 57's service code."));
 			cvvKeys.Margin = new Padding(26, 0, 0, 0);
 			cvvKeys.Visible = false;
 			stack.Controls.Add(cvvKeys);
@@ -184,15 +199,15 @@ namespace TLV_Parser
 			// Stripe data, shown only when the magnetic-stripe cases are ticked.
 			_track1 = UiKit.Field("B4761340000000019^TEST/CARD^30122010000000000   (sentinels optional)", 90);
 			_track2 = UiKit.Field("4761340000000019=30122010000000000   (sentinels optional)", 45);
-			_offset1 = UiKit.Field("position in track 1 discretionary data", 2);
-			_offset2 = UiKit.Field("position in track 2 discretionary data", 2);
+			_offset1 = UiKit.Field("1 = first discretionary digit", 2);
+			_offset2 = UiKit.Field("1 = first digit after service code", 2);
 			var mag = UiKit.SubStack();
 			mag.Margin = new Padding(26, 0, 0, 0);
 			mag.Controls.Add(UiKit.FieldBlock(UiKit.FieldLabel("Track 1 (as read from the stripe)"), UiKit.InputShell(_track1), ""));
 			mag.Controls.Add(UiKit.FieldBlock(UiKit.FieldLabel("Track 2 (as read from the stripe)"), UiKit.InputShell(_track2), ""));
 			mag.Controls.Add(UiKit.TwoColumns(
-				UiKit.FieldBlock(UiKit.FieldLabel("CVV offset in track 1 (1-based)"), UiKit.InputShell(_offset1), ""),
-				UiKit.FieldBlock(UiKit.FieldLabel("iCVV / CVV offset in track 2 (1-based)"), UiKit.InputShell(_offset2), "")));
+				UiKit.FieldBlock(UiKit.FieldLabel("Stripe CVV offset — track 1 (optional, from 0)"), UiKit.InputShell(_offset1), "0 = the first character of track 1 discretionary data."),
+				UiKit.FieldBlock(UiKit.FieldLabel("Stripe CVV offset — track 2 (optional, from 0)"), UiKit.InputShell(_offset2), "0 = the first discretionary digit after YYMM and the 3-digit service code.")));
 			mag.Visible = false;
 			_magBlock = mag;
 			stack.Controls.Add(mag);
@@ -217,12 +232,12 @@ namespace TLV_Parser
 
 			var note = new Label
 			{
-				Dock = DockStyle.Bottom, Height = 36, AutoSize = false, ForeColor = UiKit.TextSecondary, Font = new Font("Segoe UI", 9f),
+				Dock = DockStyle.Bottom, Height = 36, AutoSize = false, ForeColor = UiKit.TextSecondary, Font = UiFonts.Micro,
 				Text = "Every GENERATE AC moves the card's ATC on; an issuer script changes the card's counters. Nothing else is written.", TextAlign = ContentAlignment.MiddleLeft
 			};
-			var run = UiKit.PrimaryButton("Run", 120);
+			var run = UiKit.PrimaryButton("Run", 128, Glyph.Play, "Run the selected transaction and tests");
 			run.Click += (s, e) => { if (Collect()) { DialogResult = DialogResult.OK; Close(); } };
-			var cancel = UiKit.GhostButton("Cancel", 100);
+			var cancel = UiKit.GhostButton("Cancel", 108, Glyph.Close, "Cancel without running");
 			cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
 			var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, FlowDirection = FlowDirection.RightToLeft, BackColor = Color.Transparent, Padding = new Padding(0, 8, 0, 0) };
 			buttons.Controls.Add(run); buttons.Controls.Add(cancel);
@@ -239,7 +254,7 @@ namespace TLV_Parser
 		private static CheckBox Tick(string text, bool on, bool enabled) => new CheckBox
 		{
 			Text = text, Checked = on, Enabled = enabled, AutoSize = true, Margin = new Padding(0, 0, 0, 6),
-			Font = new Font("Segoe UI", 9.75f), ForeColor = UiKit.TextPrimary, BackColor = Color.Transparent, MaximumSize = new Size(580, 0)
+			Font = UiFonts.Body, ForeColor = UiKit.TextPrimary, BackColor = Color.Transparent, MaximumSize = new Size(580, 0)
 		};
 
 		private readonly List<CheckBox> _testBoxes = new(), _cvvBoxes = new();
@@ -293,17 +308,17 @@ namespace TLV_Parser
 			Problem = "";
 			if (Plan.OfflinePin && Plan.Pin.Length is < 4 or > 12) Problem = "Type the offline PIN (4 to 12 digits), or untick cardholder verification.";
 			if (cvv && Plan.Cvk.Length != 32) Problem = "Type the CVK (32 hex characters) for the CVV / CVC tests, or add it to the issuer key profile.";
-			if (cvv && _chipOffset.Text.Trim().Length > 0 && Plan.ChipCvvOffset == null) Problem = "The iCVV offset must be a positive number (1 = first digit of the discretionary data).";
+			if (cvv && _chipOffset.Text.Trim().Length > 0 && Plan.ChipCvvOffset == null) Problem = "The iCVV offset must be 0 or more (0 = first digit of the discretionary data).";
 			if (CvvTicked("CVV-MAG") && Plan.Track2.Length == 0) Problem = "Type track 2 as read from the magnetic stripe for the magstripe CVV test.";
 			if (CvvTicked("PVV-MAG") && Plan.Track2.Length == 0) Problem = "Type track 2 as read from the magnetic stripe for the magstripe PVV test.";
 			if (pvv && Plan.Pvk.Length != 32) Problem = "Type the PVK (32 hex characters) for the PVV tests, or add it to the issuer key profile.";
 			if (pvv && Plan.PvvPin.Length is < 4 or > 12) Problem = "Type the card's PIN (4 to 12 digits) for the PVV tests.";
 			if (CvvTicked("CVV2") && Plan.Cvv2.Length != 3) Problem = "Type the 3-digit CVV2 / CVC2 printed on the back of the card.";
 			if (Plan.Magstripe && Plan.Track2.Length == 0) Problem = "Type track 2 as read from the magnetic stripe (track 1 and the offsets are optional).";
-			if ((Plan.Magstripe || CvvTicked("CVV-MAG") || CvvTicked("PVV-MAG")) && (_offset1.Text.Trim().Length > 0 && Plan.Track1Offset == null || _offset2.Text.Trim().Length > 0 && Plan.Track2Offset == null)) Problem = "A CVV offset must be a positive number (1 = first digit of the discretionary data).";
+			if ((Plan.Magstripe || CvvTicked("CVV-MAG") || CvvTicked("PVV-MAG")) && (_offset1.Text.Trim().Length > 0 && Plan.Track1Offset == null || _offset2.Text.Trim().Length > 0 && Plan.Track2Offset == null)) Problem = "A CVV offset must be 0 or more (0 = first digit of that track's discretionary data).";
 			return Problem.Length == 0;
 		}
 
-		private static int? Offset(string s) => int.TryParse(s.Trim(), out int off) && off > 0 ? off : null;
+		private static int? Offset(string s) => int.TryParse(s.Trim(), out int off) && off >= 0 ? off : null;
 	}
 }

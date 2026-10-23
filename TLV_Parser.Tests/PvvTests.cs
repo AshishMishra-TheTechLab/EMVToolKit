@@ -27,11 +27,11 @@ public class PvvTests
 	{
 		var ok = CvvTests.PvvChip(Pan + "D3012201" + "12544" + "312000F", Pvk, "1234");
 		Assert.True(ok.Status == StageStatus.Pass, ok.Summary);
-		Assert.Contains("PVKI 1 and PVV 2544 at offset 1", ok.Summary);
+		Assert.Contains("PVKI 1 and PVV 2544 at offset 0", ok.Summary);
 		Assert.DoesNotContain(ok.Lines, l => l.Contains("1234"));                        // the PIN is never written out
 
 		var moved = CvvTests.PvvChip(Pan + "D3012201" + "000" + "22556" + "0F", Pvk, "1234");
-		Assert.Contains("PVKI 2 and PVV 2556 at offset 4", moved.Summary);
+		Assert.Contains("PVKI 2 and PVV 2556 at offset 3", moved.Summary);
 
 		Assert.Equal(StageStatus.Fail, CvvTests.PvvChip(Pan + "D3012201" + "12544" + "312000F", Pvk, "9999").Status);
 		Assert.Equal(StageStatus.NotRun, CvvTests.PvvChip(Pan + "D3012201" + "12544F", "", "1234").Status);

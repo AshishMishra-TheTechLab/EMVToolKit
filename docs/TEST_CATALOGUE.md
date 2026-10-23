@@ -6,14 +6,14 @@ Every test case the application runs, as of 2026-10-12. Generated from the sourc
 
 | # | Area | Where it runs | Test cases |
 |---|---|---|---|
-| 1 | Validation checks | Card Reader: Read Card and Run Transaction | 130 |
+| 1 | Validation checks | Card Reader: Read Card and Run Transaction | 132 |
 | 2 | Transaction stages | Card Reader: Run Transaction (contact and contactless) | 22 |
 | 3 | Offline cryptography tests | Card Reader: Run Transaction > selection box | 5 |
 | 4 | CVV / PVV tests | Card Reader: Run Transaction > selection box | 5 |
 | 5 | Certification checks | Certification screen (perso file) | 17 |
-| | **Total** | | **179** |
+| | **Total** | | **181** |
 
-## 1. Validation checks (130)
+## 1. Validation checks (132)
 
 Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Checks the plan does not cover are left out of the report.
 
@@ -21,7 +21,7 @@ Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Ch
 |---|---|
 | PSE FCI | 11 |
 | PSE records | 11 |
-| Cryptography | 13 |
+| Cryptography | 15 |
 | CVM | 4 |
 | Completion | 7 |
 | GPO | 6 |
@@ -78,6 +78,8 @@ Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Ch
 | 29 | CDA Decipher SignedDynamicData 001 | The CDA signature deciphers, the CID matches and the transaction data hash is right |
 | 30 | Internal Authenticate Presence 001 | Only the signed dynamic application data is present in the INTERNAL AUTHENTICATE response |
 | 31 | IssuerPublicKeyCertificate 001 | The issuer public key certificate deciphers and every field is correct |
+| – | CA Key Expiry 001 | The CA public key has not expired (N/A when no CA expiry is recorded) |
+| – | CA Key Expiry 002 | The issuer certificate expires no later than the CA public key (N/A when no CA expiry is recorded) |
 | 32 | IssuerPublicKeyCertificate 002 | Issuer public key exponent and CA public key index are correct |
 | 33 | ICCPublicKeyCertificate 001 | The ICC public key certificate deciphers and every field is correct |
 | 34 | ICCPINEncPublicKeyCertificate 001 | The ICC PIN encipherment public key certificate deciphers correctly |

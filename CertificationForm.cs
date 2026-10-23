@@ -109,8 +109,8 @@ namespace TLV_Parser
 			int? cvcOffset = null;
 			if (offText.Length > 0)
 			{
-				if (int.TryParse(offText, out int o) && o >= 1 && o <= 30) cvcOffset = o;
-				else errors.Add("CVC offset must be a number from 1 to 30 (position in the track 2 discretionary data), or blank to search.");
+				if (int.TryParse(offText, out int o) && o >= 0 && o <= 30) cvcOffset = o;
+				else errors.Add("CVC offset must be a number from 0 to 30 (0 = first digit of the track 2 discretionary data), or blank to search.");
 			}
 			foreach (var (name, v) in new[] { ("IMK-AC", ac), ("IMK-SMI", smi), ("IMK-SMC", smc) })
 				if (v.Length > 0 && v.Length != 32 && v.Length != 48) errors.Add($"{name} must be 32 or 48 hex characters.");
@@ -270,10 +270,9 @@ namespace TLV_Parser
 				foreach (var r in g)
 				{
 					if (_failedOnly && r.Status != CheckStatus.Fail) continue;
+					// The status column is drawn as a pill by the shared renderer.
 					var item = new ListViewItem(new[] { r.Id, r.Name, StatusText(r.Status), r.Summary }) { Group = group, Tag = r };
 					item.UseItemStyleForSubItems = false;
-					item.SubItems[2].ForeColor = StatusColor(r.Status);
-					item.SubItems[2].Font = new Font(lvResults.Font, FontStyle.Bold);
 					lvResults.Items.Add(item);
 				}
 			}
@@ -292,13 +291,15 @@ namespace TLV_Parser
 			{
 				lblDetailTitle.Text = "Select a check to see its evidence";
 				lblDetailStatus.Text = "";
+				lblDetailStatus.Tag = null;
+				lblDetailStatus.Invalidate();
 				txtDetail.Clear();
 				return;
 			}
 			lblDetailTitle.Text = $"{r.Id} · {r.Name}";
 			lblDetailStatus.Text = StatusText(r.Status);
-			lblDetailStatus.ForeColor = StatusColor(r.Status);
-			lblDetailStatus.BackColor = StatusBack(r.Status);
+			lblDetailStatus.Tag = Semantic(r.Status);
+			lblDetailStatus.Invalidate();
 
 			txtDetail.Clear();
 			txtDetail.AppendText(r.Summary + Environment.NewLine + Environment.NewLine);
@@ -379,10 +380,11 @@ namespace TLV_Parser
 
 		private void PaintChips()
 		{
+			// Tag carries the state; the chip's own paint handler reads it.
 			foreach (var (chip, on) in new[] { (chipAll, !_failedOnly), (chipFailed, _failedOnly) })
 			{
-				chip.BackColor = on ? UiKit.Primary : Color.White;
-				chip.ForeColor = on ? Color.White : UiKit.Primary;
+				chip.Tag = on ? "on" : null;
+				chip.Invalidate();
 			}
 		}
 
@@ -391,20 +393,17 @@ namespace TLV_Parser
 			CheckStatus.Pass => "PASS", CheckStatus.Fail => "FAIL", CheckStatus.Warn => "WARN", _ => "NOT RUN"
 		};
 
-		private static Color StatusColor(CheckStatus s) => s switch
+		// The semantic palette lives in Theme; these map the check enum onto it.
+		internal static Theme.Status Semantic(CheckStatus s) => s switch
 		{
-			CheckStatus.Pass => Color.FromArgb(20, 110, 50),
-			CheckStatus.Fail => Color.FromArgb(160, 30, 30),
-			CheckStatus.Warn => Color.FromArgb(130, 80, 0),
-			_ => Color.FromArgb(91, 101, 119)
+			CheckStatus.Pass => Theme.Status.Pass,
+			CheckStatus.Fail => Theme.Status.Fail,
+			CheckStatus.Warn => Theme.Status.Warn,
+			_ => Theme.Status.Idle
 		};
 
-		private static Color StatusBack(CheckStatus s) => s switch
-		{
-			CheckStatus.Pass => Color.FromArgb(209, 242, 220),
-			CheckStatus.Fail => Color.FromArgb(252, 215, 215),
-			CheckStatus.Warn => Color.FromArgb(255, 243, 205),
-			_ => Color.FromArgb(232, 236, 242)
-		};
+		private static Color StatusColor(CheckStatus s) => Theme.Fg(Semantic(s));
+
+		private static Color StatusBack(CheckStatus s) => Theme.Bg(Semantic(s));
 	}
 }

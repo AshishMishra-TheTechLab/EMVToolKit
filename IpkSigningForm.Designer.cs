@@ -60,7 +60,8 @@ namespace TLV_Parser
 			pathTips = new ToolTip(components);
 
 			this.BackColor = UiKit.Canvas;
-			this.Font = new Font("Segoe UI", 9.75f);
+			this.Font = UiFonts.Body;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
 			this.AutoScaleMode = AutoScaleMode.Dpi;
 			this.Dock = DockStyle.Fill;
 
@@ -104,7 +105,7 @@ namespace TLV_Parser
 			{
 				Text = "ISSUER PUBLIC KEY",
 				AutoSize = true,
-				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
+				Font = UiFonts.Caption,
 				ForeColor = UiKit.LabelCaption,
 				Margin = new Padding(0, 0, 0, 10)
 			});
@@ -178,9 +179,9 @@ namespace TLV_Parser
 
 			UiKit.AddRow(s, UiKit.Divider());
 
-			btnCreate      = UiKit.PrimaryButton("Create", 120);
-			btnExport      = UiKit.GhostButton("Export…", 110);
-			btnCreateClear = UiKit.GhostButton("Clear", 90, UiKit.Danger);
+			btnCreate      = UiKit.PrimaryButton("Create", 128, Glyph.Create, "Create the issuer public key request");
+			btnExport      = UiKit.GhostButton("Export…", 120, Glyph.Export, "Export the request");
+			btnCreateClear = UiKit.GhostButton("Clear", 96, Glyph.Clear, "Clear the request form", accent: UiKit.Danger);
 			UiKit.AddRow(s, UiKit.ButtonGrid((btnCreate, 40f), (btnExport, 35f), (btnCreateClear, 25f)));
 
 			lblCreateSavedPath = UiKit.SavedPathLink();
@@ -222,8 +223,8 @@ namespace TLV_Parser
 
 			UiKit.AddRow(s, UiKit.Divider());
 
-			btnSign  = UiKit.PrimaryButton("Sign IPK", 140);
-			btnClear = UiKit.GhostButton("Clear", 96, UiKit.Danger);
+			btnSign  = UiKit.PrimaryButton("Sign IPK", 148, Glyph.Certify, "Sign the issuer public key");
+			btnClear = UiKit.GhostButton("Clear", 96, Glyph.Clear, "Clear the signing form", accent: UiKit.Danger);
 			UiKit.AddRow(s, UiKit.ButtonRow(btnSign, btnClear));
 
 			// Saved-path link (clickable — opens the folder in Explorer)

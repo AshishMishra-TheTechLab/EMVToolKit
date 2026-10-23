@@ -13,6 +13,7 @@ namespace TLV_Parser
 		public string? Un;                       // null: random per read
 		public string Ttq = "B6004000";          // 9F66: MSD, qVSDC, EMV contact, online PIN, signature; the ODA bit is added only when offline data authentication is planned (see TtqWithOda)
 		public string? PreferredAid;             // pick this AID when the directory lists several
+		public Func<IReadOnlyList<CardApplication>, string?>? SelectApplication;   // null result cancels selection
 		public bool GetData = true;              // GET DATA for ATC, last online ATC, PIN try counter, log format
 		public bool ReadLog = true;              // follow 9F4D: GET DATA 9F4F and the log records
 		public bool FullRead;                    // Read Card: also every record of SFI 1-20 outside the AFL and every GET DATA object the scheme defines, for the full XEMV image
@@ -24,6 +25,8 @@ namespace TLV_Parser
 		public string FloorLimit = "000000000000";   // zero: every amount goes online, as most test terminals are set
 		public string TacDenial = "0010000000", TacOnline = "DC4004F800", TacDefault = "DC4000A800";
 	}
+
+	public sealed record CardApplication(string Aid, string Name);
 
 	public enum StageStatus { Pass, Fail, Warn, Info, NotRun }
 
@@ -168,7 +171,15 @@ namespace TLV_Parser
 			r.Trace.Add("Applications: " + string.Join(", ", r.Aids.Select(a => r.AidLabels.TryGetValue(a, out var l) && l.Length > 0 ? $"{a} ({l})" : a)));
 
 			// 2. SELECT AID
-			r.Aid = opt.PreferredAid != null && r.Aids.Contains(opt.PreferredAid, StringComparer.OrdinalIgnoreCase) ? opt.PreferredAid : r.Aids[0];
+			string? selected = opt.PreferredAid != null && r.Aids.Contains(opt.PreferredAid, StringComparer.OrdinalIgnoreCase)
+				? opt.PreferredAid
+				: r.Aids.Count > 1 && opt.SelectApplication != null
+					? opt.SelectApplication(r.Aids.Select(a => new CardApplication(a, r.AidLabels.TryGetValue(a, out var name) ? name : "")).ToList())
+					: r.Aids[0];
+			if (selected == null) throw new CardReadException("Application selection was cancelled.", r);
+			if (!r.Aids.Contains(selected, StringComparer.OrdinalIgnoreCase))
+				throw new CardReadException($"The selected application {selected} is not in the card's application directory.", r);
+			r.Aid = r.Aids.First(a => a.Equals(selected, StringComparison.OrdinalIgnoreCase));
 			var (fciResp, fciSw) = Select(card, r, HexUtil.Bytes(r.Aid), $"SELECT AID {r.Aid}");
 			if (fciSw != "9000") throw new CardReadException($"SELECT AID {r.Aid} failed with {fciSw}.", r);
 			r.AppFciRaw = fciResp;
@@ -586,7 +597,8 @@ namespace TLV_Parser
 		{
 			if (Ber.Find(entry61, "4F") is not { } aid || r.Aids.Contains(aid, StringComparer.OrdinalIgnoreCase)) return;
 			r.Aids.Add(aid);
-			if (Ber.Find(entry61, "50") is { } label) r.AidLabels[aid] = Ascii(label);
+			if (Ber.Find(entry61, "9F12") is { } preferredName) r.AidLabels[aid] = Ascii(preferredName);
+			else if (Ber.Find(entry61, "50") is { } label) r.AidLabels[aid] = Ascii(label);
 		}
 
 		private static void ListPse(ICardTransport card, string fci, CardReadResult r)

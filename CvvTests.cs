@@ -31,12 +31,12 @@ namespace TLV_Parser
 		private static bool CvkOk(string cvk) => cvk.Length == 32 && cvk.All(Uri.IsHexDigit);
 
 		// Where a 3-digit value sits in the discretionary data: at the given
-		// 1-based offset, or every position when no offset is given.
+		// 0-based offset (0 = first digit), or every position when no offset is given.
 		private static List<int> Positions(string dd, string value, int? offset)
 		{
-			if (offset is { } off) return off >= 1 && off + 2 <= dd.Length && dd.Substring(off - 1, 3) == value ? new List<int> { off } : new List<int>();
+			if (offset is { } off) return off >= 0 && off + 3 <= dd.Length && dd.Substring(off, 3) == value ? new List<int> { off } : new List<int>();
 			var at = new List<int>();
-			for (int i = 0; i + 3 <= dd.Length; i++) if (dd.Substring(i, 3) == value) at.Add(i + 1);
+			for (int i = 0; i + 3 <= dd.Length; i++) if (dd.Substring(i, 3) == value) at.Add(i);
 			return at;
 		}
 
@@ -57,7 +57,7 @@ namespace TLV_Parser
 			o.Lines.Add($"CVK KCV {EmvCrypto.Kcv(cvk)}");
 			o.Lines.Add($"iCVV / iCVC computed (PAN || {t.Exp2} || 999): {icvv}");
 			o.Lines.Add($"Stripe CVV / CVC1 computed (PAN || {t.Exp2} || {t.Sc2}): {cvv1}");
-			if (offset != null) o.Lines.Add($"Value at offset {offset} of the discretionary data: {(offset >= 1 && offset + 2 <= t.Dd2.Length ? t.Dd2.Substring(offset.Value - 1, 3) : "outside the data")}");
+			if (offset != null) o.Lines.Add($"Value at offset {offset} of the discretionary data: {(offset >= 0 && offset + 3 <= t.Dd2.Length ? t.Dd2.Substring(offset.Value, 3) : "outside the data")}");
 
 			var atI = Positions(t.Dd2, icvv, offset);
 			var atS = Positions(t.Dd2, cvv1, offset);
@@ -76,7 +76,7 @@ namespace TLV_Parser
 		}
 
 		// Magnetic stripe: the typed tracks; the chip PAN (when read) must match.
-		public static Outcome Magstripe(MagstripeInput? m, string cvk, string? chipPan, int? fallbackOffset)
+		public static Outcome Magstripe(MagstripeInput? m, string cvk, string? chipPan)
 		{
 			var o = new Outcome();
 			if (m == null || m.Track2.Trim().Length == 0) { o.Status = StageStatus.NotRun; o.Summary = "Not run: type track 2 as read from the magnetic stripe in the selection box."; return o; }
@@ -85,7 +85,7 @@ namespace TLV_Parser
 			if (!t.Format2Ok) { o.Status = StageStatus.Fail; o.Summary = "Track 2 is malformed: " + string.Join(" ", t.Problems2); return o; }
 
 			string cvv1 = EmvCrypto.Cvv(t.Pan2, t.Exp2, t.Sc2, cvk), icvv = EmvCrypto.Cvv(t.Pan2, t.Exp2, "999", cvk);
-			int? off2 = m.Track2Offset ?? fallbackOffset;
+			int? off2 = m.Track2Offset;
 			o.Lines.Add($"Track 2: PAN {TransactionReport.MaskPan(t.Pan2)}, expiry {t.Exp2} (YYMM), service code {t.Sc2}, discretionary data {t.Dd2.Length} digits");
 			o.Lines.Add($"CVK KCV {EmvCrypto.Kcv(cvk)}");
 			o.Lines.Add($"Stripe CVV / CVC1 computed (PAN || {t.Exp2} || {t.Sc2}): {cvv1}");
@@ -131,12 +131,12 @@ namespace TLV_Parser
 			o.Lines.Add($"PVK KCV {EmvCrypto.Kcv(pvk)}; PIN entered (not shown)");
 			int at = -1; string found = "";
 			for (int i = 0; i + 5 <= dd.Length && at < 0; i++)
-				if (char.IsDigit(dd[i]) && EmvCrypto.Pvv(pan, dd[i], pin, pvk) == dd.Substring(i + 1, 4)) { at = i + 1; found = dd.Substring(i, 5); }
+				if (char.IsDigit(dd[i]) && EmvCrypto.Pvv(pan, dd[i], pin, pvk) == dd.Substring(i + 1, 4)) { at = i; found = dd.Substring(i, 5); }
 			if (dd.Length >= 5 && char.IsDigit(dd[0]))
 				o.Lines.Add($"Expected at the start (PVKI {dd[0]}): PVV {EmvCrypto.Pvv(pan, dd[0], pin, pvk)}; the data carries {dd.Substring(1, 4)}");
-			if (at > 0)
+			if (at >= 0)
 			{
-				o.Lines.Add($"PVKI {found[0]}, PVV {found.Substring(1)} at offset {at}");
+				o.Lines.Add($"PVKI {found[0]} at offset {at}, PVV {found.Substring(1)} at offset {at + 1}");
 				if (dd1 is { Length: > 0 }) o.Lines.Add(dd1.Contains(found) ? $"Track 1 carries the same PVKI and PVV ({found})" : $"! Track 1 does not carry the PVKI and PVV {found}");
 				bool t1Bad = dd1 is { Length: > 0 } && !dd1.Contains(found);
 				o.Status = t1Bad ? StageStatus.Fail : StageStatus.Pass;

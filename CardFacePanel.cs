@@ -59,9 +59,10 @@ namespace TLV_Parser
 			using var path = Rounded(rect, 14);
 			bool loaded = _img != null;
 
+			// The empty card is a flat neutral plate; a read card gets the plastic.
 			using (var bg = loaded
 				? new LinearGradientBrush(rect, Color.FromArgb(58, 167, 199), Color.FromArgb(30, 120, 160), 35f)
-				: new LinearGradientBrush(rect, Color.FromArgb(226, 231, 238), Color.FromArgb(205, 213, 224), 35f))
+				: new LinearGradientBrush(rect, Theme.P.SurfaceRaised, Theme.P.LineStrong, 35f))
 				g.FillPath(bg, path);
 
 			// Chip
@@ -78,13 +79,13 @@ namespace TLV_Parser
 				g.DrawLine(line, chip.Left, chip.Bottom - 12, chip.Right, chip.Bottom - 12);
 			}
 
-			Color ink = loaded ? Color.White : Color.FromArgb(107, 117, 132);
-			Color dim = loaded ? Color.FromArgb(215, 240, 248) : Color.FromArgb(140, 149, 165);
-			using var product = new Font("Segoe UI Semibold", 12f, FontStyle.Bold);
-			using var small = new Font("Segoe UI", 7.5f);
-			using var mono = new Font("Consolas", 9f);
-			using var pan = new Font("Consolas", 15.5f, FontStyle.Bold);
-			using var value = new Font("Segoe UI", 9.5f);
+			Color ink = loaded ? Color.White : Theme.P.InkMuted;
+			Color dim = loaded ? Color.FromArgb(215, 240, 248) : Theme.P.InkFaint;
+			var product = UiFonts.Get("Segoe UI Semibold", 12f, FontStyle.Bold);
+			var small = UiFonts.Get("Segoe UI", 7.5f);
+			var mono = UiFonts.Mono;
+			var pan = UiFonts.Get(UiFonts.MonoLarge.FontFamily.Name, 15.5f, FontStyle.Bold);
+			var value = UiFonts.Body;
 			using var inkBrush = new SolidBrush(ink);
 			using var dimBrush = new SolidBrush(dim);
 

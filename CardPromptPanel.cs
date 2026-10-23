@@ -19,7 +19,8 @@ namespace TLV_Parser
 		public CardPromptPanel()
 		{
 			DoubleBuffered = true;
-			BackColor = Color.FromArgb(246, 249, 253);
+			BackColor = Theme.P.SurfaceRaised;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.SurfaceRaised);
 			Height = 150;
 			_timer.Tick += (s, e) => { _tick++; Invalidate(); };
 		}

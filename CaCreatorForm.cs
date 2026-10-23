@@ -250,7 +250,7 @@ namespace TLV_Parser
 				try
 				{
 					CaKeyStore.Current.Add(_lastCa.Scheme, _lastCa.Rid, _lastCa.CaIndex, _lastCa.ModulusHex, _lastCa.ExponentHex,
-						$"Generated on the CA tab: {_lastCa.FileName}");
+						$"Generated on the CA tab: {_lastCa.FileName}", _lastCa.Expiry ?? "");
 				}
 				catch (Exception ex)
 				{

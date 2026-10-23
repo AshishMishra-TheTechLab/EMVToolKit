@@ -185,24 +185,16 @@ namespace TLV_Parser
 		// ── COLOUR LOOKUP (shared with ApplyDiffHighlights) ───────────────
 		private void GetDiffColours(DiffKind kind, DiffSide side, out Color bg, out Color fg)
 		{
-			bg = Color.White;
-			fg = Color.FromArgb(30, 35, 45);
+			bg = Theme.P.SurfaceSunken;
+			fg = Theme.P.Ink;
 
-			if (kind == DiffKind.Modified)
-			{
-				bg = Color.FromArgb(255, 243, 205);   // amber
-				fg = Color.FromArgb(130, 80, 0);
-			}
-			else if (kind == DiffKind.Added && side == DiffSide.Right)
-			{
-				bg = Color.FromArgb(209, 242, 220);   // green
-				fg = Color.FromArgb(20, 110, 50);
-			}
-			else if (kind == DiffKind.Removed && side == DiffSide.Left)
-			{
-				bg = Color.FromArgb(252, 215, 215);   // red
-				fg = Color.FromArgb(160, 30, 30);
-			}
+			var state =
+				kind == DiffKind.Modified ? Theme.Status.Warn :
+				kind == DiffKind.Added && side == DiffSide.Right ? Theme.Status.Pass :
+				kind == DiffKind.Removed && side == DiffSide.Left ? Theme.Status.Fail :
+				(Theme.Status?)null;
+
+			if (state is { } s) { bg = Theme.Bg(s); fg = Theme.Fg(s); }
 		}
 
 		// ── COMPARE ──────────────────────────────────────────────────────

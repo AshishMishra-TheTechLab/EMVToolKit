@@ -6,6 +6,22 @@ namespace TLV_Parser.Tests;
 
 public class MainWindowTabsTests
 {
+	[Fact]
+	public void Application_chooser_reserves_full_button_height()
+	{
+		OnSta(() =>
+		{
+			using var form = new ApplicationSelectionForm(new[]
+			{
+				new CardApplication("A0000000031010", "Visa"),
+				new CardApplication("A0000000041010", "Mastercard")
+			});
+			form.CreateControl();
+			var buttons = All(form).OfType<Button>().ToList();
+			Assert.All(buttons, b => Assert.True(b.Height >= Theme.H.Default));
+			Assert.True(form.ClientSize.Height >= 420);
+		});
+	}
 	private static void OnSta(Action body)
 	{
 		Exception? failure = null;
@@ -22,45 +38,66 @@ public class MainWindowTabsTests
 	}
 
 	[Fact]
-	public void Tabs_are_named_and_ordered_with_IPK_next_to_CA()
+	public void Screens_are_grouped_in_the_rail_order()
 	{
 		OnSta(() =>
 		{
 			using var form = new Form1();
 			var tabs = All(form).OfType<TabControl>().First();
 
+			// Pages follow the rail: the Data group, then keys, card, settings, help.
 			Assert.Equal(
-				new[] { "Parser", "Compare", "CA", "IPK", "Certification", "Data Validation", "Card Reader", "Schemes", "Issuer Keys", "CA Keys", "Status Words", "Glossary" },
+				new[] { "Parser", "Compare", "Data Validation", "ALU Viewer", "CA", "IPK", "Certification", "Card Reader", "Schemes", "Issuer Keys", "CA Keys", "Status Words", "Glossary" },
 				tabs.TabPages.Cast<TabPage>().Select(p => p.Text.Trim()).ToArray());
 
-			Assert.IsType<CaCreatorForm>(tabs.TabPages[2].Controls[0]);
-			Assert.IsType<IpkSigningForm>(tabs.TabPages[3].Controls[0]);
-			Assert.IsType<CertificationForm>(tabs.TabPages[4].Controls[0]);
-			Assert.IsType<CardReaderForm>(tabs.TabPages[6].Controls[0]);
+			Assert.IsType<DataValidatorForm>(tabs.TabPages[2].Controls[0]);
+			Assert.IsType<AluScreen>(tabs.TabPages[3].Controls[0]);
+			Assert.IsType<CaCreatorForm>(tabs.TabPages[4].Controls[0]);
+			Assert.IsType<IpkSigningForm>(tabs.TabPages[5].Controls[0]);
+			Assert.IsType<CertificationForm>(tabs.TabPages[6].Controls[0]);
+			Assert.IsType<CardReaderForm>(tabs.TabPages[7].Controls[0]);
 		});
 	}
 
 	[Fact]
-	public void Screens_are_chosen_from_the_Screens_menu_with_no_tab_strip()
+	public void Screens_are_chosen_from_the_nav_rail_with_no_tab_strip()
 	{
 		OnSta(() =>
 		{
 			using var form = new Form1();
-			var screens = form.MainMenuStrip!.Items.Cast<ToolStripMenuItem>().First(i => i.Text == "&Screens");
-			var items = screens.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Enabled).ToDictionary(i => i.Text!, i => i);
-			Assert.Equal(Keys.Control | Keys.D3, items["CA"].ShortcutKeys);
-			Assert.Equal(Keys.Control | Keys.D4, items["IPK"].ShortcutKeys);
-			Assert.Equal(Keys.Control | Keys.D5, items["Certification"].ShortcutKeys);
-			Assert.Equal(Keys.Control | Keys.D6, items["Data Validation"].ShortcutKeys);
-			Assert.Equal(Keys.Control | Keys.D7, items["Card Reader"].ShortcutKeys);
+
+			// The Screens menu is gone: the rail carries the navigation now.
+			Assert.DoesNotContain(form.MainMenuStrip!.Items.Cast<ToolStripMenuItem>(), i => i.Text == "&Screens");
+			Assert.Single(All(form).OfType<NavRail>());
 
 			var host = All(form).OfType<ScreenHost>().Single();
 			Assert.Equal(TabAppearance.FlatButtons, host.Appearance);   // the header row is suppressed
-			items["Card Reader"].PerformClick();
+
+			var screens = form.Screens.ToDictionary(s => s.Title);
+			Assert.Equal(Keys.Control | Keys.D3, screens["CA"].Shortcut);
+			Assert.Equal(Keys.Control | Keys.D4, screens["IPK"].Shortcut);
+			Assert.Equal(Keys.Control | Keys.D5, screens["Certification"].Shortcut);
+			Assert.Equal(Keys.Control | Keys.D6, screens["Data Validation"].Shortcut);
+			Assert.Equal(Keys.Control | Keys.D7, screens["Card Reader"].Shortcut);
+
+			form.ShowScreen("Card Reader");
 			Assert.Equal("Card Reader", form.CurrentScreenTitle);
-			Assert.True(items["Card Reader"].Checked);
-			Assert.False(items["Parser"].Checked);
-			Assert.DoesNotContain(form.MainMenuStrip.Items.Cast<ToolStripMenuItem>().First(i => i.Text == "&Tools").DropDownItems.OfType<ToolStripMenuItem>(), i => i.Text!.StartsWith("Go to"));
+		});
+	}
+
+	[Fact]
+	public void Each_screen_has_a_rail_glyph_and_a_readable_shortcut()
+	{
+		OnSta(() =>
+		{
+			using var form = new Form1();
+			Assert.All(form.Screens, s =>
+			{
+				Assert.NotEmpty(s.Glyph);
+				Assert.NotEmpty(s.ShortcutText);
+			});
+			Assert.Equal("Ctrl+1", form.Screens.First(s => s.Title == "Parser").ShortcutText);
+			Assert.Equal("F1", form.Screens.First(s => s.Title == "Glossary").ShortcutText);
 		});
 	}
 }

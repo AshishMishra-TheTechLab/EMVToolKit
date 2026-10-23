@@ -25,6 +25,9 @@ namespace TLV_Parser
 		private ToolStripStatusLabel lblVersion;
 		private ScreenHost tabs;
 		private Label lblScreenTitle, lblScreenDescription;
+		private NavRail nav;
+		private Panel emptyOutput;
+		private readonly ToolTip tips = new() { InitialDelay = 450, ReshowDelay = 120 };
 		private readonly List<ScreenInfo> _screens = new();
 		private TabPage tabParser;
 		private TabPage tabCompare;
@@ -40,31 +43,33 @@ namespace TLV_Parser
 		private TabPage tabReader;
 		private CardReaderForm readerCtrl;
 
-		// ── DESIGN TOKENS ───────────────────────────────────────────────
-		private static readonly Color Canvas        = Color.FromArgb(244, 246, 250);
-		private static readonly Color CardBg        = Color.White;
-		private static readonly Color BorderSubtle  = Color.FromArgb(226, 231, 238);
-		private static readonly Color Primary       = Color.FromArgb(14, 76, 146);
-		private static readonly Color PrimaryHover  = Color.FromArgb(18, 92, 172);
-		private static readonly Color PrimaryPress  = Color.FromArgb(10, 58, 112);
-		private static readonly Color Danger        = Color.FromArgb(183, 69, 69);
-		private static readonly Color TextPrimary   = Color.FromArgb(33, 41, 62);
-		private static readonly Color TextSecondary = Color.FromArgb(107, 117, 132);
-		private static readonly Color LabelCaption  = Color.FromArgb(140, 149, 165);
-		private static readonly Color InputBg       = Color.FromArgb(250, 251, 253);
-		private static readonly Color HeaderBg      = Color.FromArgb(14, 76, 146);
+		// Colours live in Theme; these forward to it so the screen code below
+		// reads the same way it did before the palette was centralised.
+		private static Color Canvas        => Theme.P.Canvas;
+		private static Color CardBg        => Theme.P.Surface;
+		private static Color BorderSubtle  => Theme.P.Line;
+		private static Color Primary       => Theme.P.Accent;
+		private static Color Danger        => Theme.P.FailBar;
+		private static Color TextPrimary   => Theme.P.Ink;
+		private static Color TextSecondary => Theme.P.InkMuted;
+		private static Color LabelCaption  => Theme.P.InkFaint;
+		private static Color InputBg       => Theme.P.SurfaceRaised;
 
 		private void InitializeComponent()
 		{
-			this.Text = "EMV TLV Parser";
+			Theme.Load();
+
+			this.Text = "EMV Toolkit";
 			this.WindowState = FormWindowState.Maximized;
 			this.MinimumSize = new Size(1120, 720);
 			this.FormBorderStyle = FormBorderStyle.Sizable;
 			this.StartPosition = FormStartPosition.CenterScreen;
 			this.BackColor = Canvas;
-			this.Font = new Font("Segoe UI", 9.75f);
+			this.Font = UiFonts.Body;
 			this.AutoScaleMode = AutoScaleMode.Dpi;
 			this.KeyPreview = true;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
+			Theme.ApplyChrome(this);
 
 			// Menu
 			menuStrip = BuildMenu();
@@ -83,110 +88,80 @@ namespace TLV_Parser
 			};
 			splitMain.Panel1.BackColor = Canvas;
 			splitMain.Panel2.BackColor = Canvas;
-			splitMain.Panel1.Padding = new Padding(0, 0, 4, 0);
-			splitMain.Panel2.Padding = new Padding(4, 0, 0, 0);
+			splitMain.Panel1.Padding = new Padding(0, 0, Theme.S.Xs, 0);
+			splitMain.Panel2.Padding = new Padding(Theme.S.Xs, 0, 0, 0);
 			splitMain.Panel1.Controls.Add(BuildInputPane());
 			splitMain.Panel2.Controls.Add(BuildOutputPane());
-
-			// Tab control hosting Parser + Compare in the same window
-			tabParser = new TabPage("  Parser  ")
+			UiKit.Themed(splitMain, c =>
 			{
-				BackColor = Canvas,
-				Padding = new Padding(8, 8, 8, 8),
-				UseVisualStyleBackColor = true
-			};
-			tabParser.Controls.Add(splitMain);
+				c.BackColor = Theme.P.Canvas;
+				splitMain.Panel1.BackColor = Theme.P.Canvas;
+				splitMain.Panel2.BackColor = Theme.P.Canvas;
+			});
+
+			// Every screen is a page of the headerless host; the nav rail picks one.
+			TabPage ScreenPage(Control content, string name)
+			{
+				var page = new TabPage(name) { BackColor = Canvas, Padding = new Padding(0), UseVisualStyleBackColor = false };
+				page.Controls.Add(content);
+				UiKit.Themed(page, c => c.BackColor = Theme.P.Canvas);
+				return page;
+			}
+
+			tabParser = ScreenPage(splitMain, "Parser");
 
 			compareCtrl = new CompareForm { Dock = DockStyle.Fill };
-			tabCompare = new TabPage("  Compare  ")
-			{
-				BackColor = Canvas,
-				Padding = new Padding(8, 8, 8, 8),
-				UseVisualStyleBackColor = true
-			};
-			tabCompare.Controls.Add(compareCtrl);
+			tabCompare = ScreenPage(compareCtrl, "Compare");
 
 			caCtrl = new CaCreatorForm { Dock = DockStyle.Fill };
-			tabCa = new TabPage("  CA  ")
-			{
-				BackColor = Canvas,
-				Padding = new Padding(8, 8, 8, 8),
-				UseVisualStyleBackColor = true
-			};
-			tabCa.Controls.Add(caCtrl);
+			tabCa = ScreenPage(caCtrl, "CA");
 
 			validatorCtrl = new DataValidatorForm { Dock = DockStyle.Fill };
-			tabValidator = new TabPage("  Data Validation  ")
-			{
-				BackColor = Canvas,
-				Padding = new Padding(8, 8, 8, 8),
-				UseVisualStyleBackColor = true
-			};
-			tabValidator.Controls.Add(validatorCtrl);
+			tabValidator = ScreenPage(validatorCtrl, "Data Validation");
 
 			ipkCtrl = new IpkSigningForm { Dock = DockStyle.Fill };
-			tabIpk = new TabPage("  IPK  ")
-			{
-				BackColor = Canvas,
-				Padding = new Padding(8, 8, 8, 8),
-				UseVisualStyleBackColor = true
-			};
-			tabIpk.Controls.Add(ipkCtrl);
+			tabIpk = ScreenPage(ipkCtrl, "IPK");
 
 			certCtrl = new CertificationForm { Dock = DockStyle.Fill };
-			tabCert = new TabPage("  Certification  ")
-			{
-				BackColor = Canvas,
-				Padding = new Padding(8, 8, 8, 8),
-				UseVisualStyleBackColor = true
-			};
-			tabCert.Controls.Add(certCtrl);
+			tabCert = ScreenPage(certCtrl, "Certification");
 
 			readerCtrl = new CardReaderForm { Dock = DockStyle.Fill };
-			readerCtrl.SendToParser += data =>
-			{
-				txtInput.Text = data;
-				tabs.SelectedTab = tabParser;
-				BtnParse_Click(this, EventArgs.Empty);
-			};
-			tabReader = new TabPage("  Card Reader  ")
-			{
-				BackColor = Canvas,
-				Padding = new Padding(8, 8, 8, 8),
-				UseVisualStyleBackColor = true
-			};
-			tabReader.Controls.Add(readerCtrl);
+			tabReader = ScreenPage(readerCtrl, "Card Reader");
 
-			// Screens: one page each, chosen from the Screens menu (no tab strip).
-			tabs = new ScreenHost { Dock = DockStyle.Fill, Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold) };
-			RegisterScreen(tabParser, "Data", "Parser", "Parse XEMV / TLV personalisation data into tags, DGIs and records.", Keys.Control | Keys.D1);
-			RegisterScreen(tabCompare, "Data", "Compare", "Compare two data sets side by side.", Keys.Control | Keys.D2);
-			RegisterScreen(tabCa, "Keys and certificates", "CA", "Create a CA key pair and its certificate record.", Keys.Control | Keys.D3);
-			RegisterScreen(tabIpk, "Keys and certificates", "IPK", "Build and sign issuer public key requests.", Keys.Control | Keys.D4);
-			RegisterScreen(tabCert, "Keys and certificates", "Certification", "Check personalisation data against the certification rules.", Keys.Control | Keys.D5);
-			RegisterScreen(tabValidator, "Data", "Data Validation", "Validate data elements against their formats.", Keys.Control | Keys.D6);
-			RegisterScreen(tabReader, "Card", "Card Reader", "Read a card, run transactions and validation checks, and save the report.", Keys.Control | Keys.D7);
+			tabs = new ScreenHost { Dock = DockStyle.Fill, Font = UiFonts.BodyStrong };
+			RegisterScreen(tabParser, "Data", "Parser", "Parse XEMV / TLV personalisation data into tags, DGIs and records.", Keys.Control | Keys.D1, Glyph.Parser);
+			RegisterScreen(tabCompare, "Data", "Compare", "Compare two data sets side by side.", Keys.Control | Keys.D2, Glyph.Compare);
+			RegisterScreen(tabValidator, "Data", "Data Validation", "Validate data elements against their formats.", Keys.Control | Keys.D6, Glyph.Validate);
+			RegisterScreen(tabCa, "Keys and certificates", "CA", "Create a CA key pair and its certificate record.", Keys.Control | Keys.D3, Glyph.Ca);
+			RegisterScreen(tabIpk, "Keys and certificates", "IPK", "Build and sign issuer public key requests.", Keys.Control | Keys.D4, Glyph.Ipk);
+			RegisterScreen(tabCert, "Keys and certificates", "Certification", "Check personalisation data against the certification rules.", Keys.Control | Keys.D5, Glyph.Certify);
+			RegisterScreen(tabReader, "Card", "Card Reader", "Read a card, run transactions and validation checks, and save the report.", Keys.Control | Keys.D7, Glyph.Reader);
 			AddExtraScreens();
 
-			// Title of the open screen, in place of the tab strip.
-			var header = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Canvas, Padding = new Padding(4, 2, 4, 6) };
-			lblScreenTitle = new Label { Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 15f, FontStyle.Bold), ForeColor = Primary, Padding = new Padding(0, 6, 14, 0) };
-			lblScreenDescription = new Label { Dock = DockStyle.Fill, AutoSize = false, Font = new Font("Segoe UI", 9.75f), ForeColor = TextSecondary, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(0, 10, 0, 0) };
-			var accent = new Panel { Dock = DockStyle.Bottom, Height = 3, BackColor = Primary };
-			header.Controls.Add(lblScreenDescription);
-			header.Controls.Add(lblScreenTitle);
-			header.Controls.Add(accent);
+			// ── Shell ────────────────────────────────────────────────────
+			// Nav rail on the left; title, description and theme toggle above
+			// the screen; status bar below.
+			nav = new NavRail();
+			nav.Bind(_screens);
+			nav.ScreenPicked += s => { tabs.SelectedTab = s.Page; ScreenChanged(); };
+
+			var header = BuildHeader();
 			tabs.SelectedIndexChanged += (s, e) => ScreenChanged();
 
-			var root = new Panel
+			var stage = new Panel
 			{
 				Dock = DockStyle.Fill,
 				BackColor = Canvas,
-				Padding = new Padding(14, 8, 14, 10)
+				Padding = new Padding(Theme.S.Lg, 0, Theme.S.Lg, Theme.S.Md)
 			};
-			root.Controls.Add(tabs);
-			root.Controls.Add(header);
-			menuStrip.Items.Insert(1, BuildScreensMenu());
+			UiKit.Themed(stage, c => c.BackColor = Theme.P.Canvas);
+			stage.Controls.Add(tabs);
+			stage.Controls.Add(header);
+
+			var root = new Panel { Dock = DockStyle.Fill, BackColor = Canvas };
+			UiKit.Themed(root, c => c.BackColor = Theme.P.Canvas);
+			root.Controls.Add(stage);
+			root.Controls.Add(nav);
 			ScreenChanged();
 
 			this.Controls.Add(root);
@@ -206,7 +181,6 @@ namespace TLV_Parser
 				catch { /* ignore if width not ready */ }
 			};
 
-			// Ctrl+F focuses search
 			this.KeyDown += (s, e) =>
 			{
 				if (e.Control && e.KeyCode == Keys.F)
@@ -215,19 +189,113 @@ namespace TLV_Parser
 					txtSearch?.SelectAll();
 					e.Handled = true;
 				}
+				else if (e.Control && e.KeyCode == Keys.K) { ShowCommandPalette(); e.Handled = true; }
+				else if (e.Control && e.KeyCode == Keys.B) { ToggleNav(); e.Handled = true; }
+				else if (e.Control && e.Shift && e.KeyCode == Keys.T) { ToggleTheme(); e.Handled = true; }
 			};
 		}
 
+		// ── HEADER ──────────────────────────────────────────────────────
+		// Screen name and description on the left, shell actions on the right.
+		private Panel BuildHeader()
+		{
+			var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Canvas, Padding = new Padding(Theme.S.Xs, Theme.S.Md, 0, Theme.S.Sm) };
+			UiKit.Themed(header, c => c.BackColor = Theme.P.Canvas);
+
+			var text = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+			lblScreenTitle = new Label
+			{
+				Dock = DockStyle.Top,
+				AutoSize = false,
+				Height = 26,
+				Font = UiFonts.Display,
+				ForeColor = TextPrimary,
+				TextAlign = ContentAlignment.MiddleLeft
+			};
+			lblScreenDescription = new Label
+			{
+				Dock = DockStyle.Top,
+				AutoSize = false,
+				Height = 18,
+				Font = UiFonts.Micro,
+				ForeColor = TextSecondary,
+				TextAlign = ContentAlignment.MiddleLeft,
+				AutoEllipsis = true
+			};
+			UiKit.Themed(lblScreenTitle, c => c.ForeColor = Theme.P.Ink);
+			UiKit.Themed(lblScreenDescription, c => c.ForeColor = Theme.P.InkMuted);
+			text.Controls.Add(lblScreenDescription);
+			text.Controls.Add(lblScreenTitle);
+
+			var actions = new FlowLayoutPanel
+			{
+				Dock = DockStyle.Right,
+				FlowDirection = FlowDirection.RightToLeft,
+				AutoSize = true,
+				WrapContents = false,
+				BackColor = Color.Transparent,
+				Padding = new Padding(0, Theme.S.Xs, 0, 0)
+			};
+			var themeBtn = UiKit.IconButton(Glyph.Theme, "Toggle dark mode (Ctrl+Shift+T)", tips);
+			themeBtn.Click += (s, e) => ToggleTheme();
+			var paletteBtn = UiKit.IconButton(Glyph.Search, "Find a screen or command (Ctrl+K)", tips);
+			paletteBtn.Click += (s, e) => ShowCommandPalette();
+			var railBtn = UiKit.IconButton(Glyph.Menu, "Collapse the sidebar (Ctrl+B)", tips);
+			railBtn.Click += (s, e) => ToggleNav();
+			actions.Controls.Add(themeBtn);
+			actions.Controls.Add(paletteBtn);
+			actions.Controls.Add(railBtn);
+
+			header.Controls.Add(text);
+			header.Controls.Add(actions);
+			return header;
+		}
+
+		private void ToggleNav() => nav.IsCollapsed = !nav.IsCollapsed;
+
+		private void ToggleTheme()
+		{
+			Theme.Toggle();
+			Theme.Save();
+			menuStrip.Renderer = new ToolStripProfessionalRenderer(new ShellMenuColors());
+			menuStrip.BackColor = Theme.P.TitleBarBg;
+			menuStrip.ForeColor = Theme.P.Ink;
+			statusStrip.BackColor = Theme.P.StatusBg;
+			Invalidate(true);
+		}
+
+		private void ShowCommandPalette()
+		{
+			var commands = _screens.Select(s => new CommandPalette.Command(
+					s.Group, s.Title, s.Description,
+					() => { tabs.SelectedTab = s.Page; ScreenChanged(); }))
+				.Concat(new[]
+				{
+					new CommandPalette.Command("Action", "Parse input", "Parse the data in the Parser screen", () => { ShowScreen("Parser"); BtnParse_Click(this, EventArgs.Empty); }),
+					new CommandPalette.Command("Action", "Open file…", "Load data into the Parser", () => { ShowScreen("Parser"); BtnBrowse_Click(this, EventArgs.Empty); }),
+					new CommandPalette.Command("Action", "Save parsed output…", "", () => BtnSave_Click(this, EventArgs.Empty)),
+					new CommandPalette.Command("Action", "Copy parsed output", "", () => BtnCopy_Click(this, EventArgs.Empty)),
+					new CommandPalette.Command("Action", "Clear parser", "", () => BtnClear_Click(this, EventArgs.Empty)),
+					new CommandPalette.Command("View", "Toggle dark mode", "Switch between the light and dark palette", ToggleTheme),
+					new CommandPalette.Command("View", "Toggle sidebar", "", ToggleNav),
+					new CommandPalette.Command("Help", "About", "", ShowAboutDialog)
+				});
+			CommandPalette.Show(this, Bounds, commands);
+		}
+
 		// ── MENU BAR ────────────────────────────────────────────────────
+		// File, Edit, Tools and Help only: the nav rail replaced the Screens menu.
 		private MenuStrip BuildMenu()
 		{
 			var strip = new MenuStrip
 			{
-				BackColor = Color.White,
-				Renderer = new ToolStripProfessionalRenderer(new LightMenuColors()),
-				Padding = new Padding(6, 3, 0, 3),
-				Font = new Font("Segoe UI", 9.25f)
+				BackColor = Theme.P.TitleBarBg,
+				ForeColor = Theme.P.Ink,
+				Renderer = new ToolStripProfessionalRenderer(new ShellMenuColors()),
+				Padding = new Padding(Theme.S.Sm, 3, 0, 3),
+				Font = UiFonts.Body
 			};
+			UiKit.Themed(strip, c => { c.BackColor = Theme.P.TitleBarBg; c.ForeColor = Theme.P.Ink; });
 
 			ToolStripMenuItem mk(string text, EventHandler h = null, Keys shortcut = Keys.None)
 			{
@@ -251,13 +319,19 @@ namespace TLV_Parser
 			edit.DropDownItems.Add(new ToolStripSeparator());
 			edit.DropDownItems.Add(mk("&Find", (s, e) => { txtSearch?.Focus(); txtSearch?.SelectAll(); }, Keys.Control | Keys.F));
 
+			edit.DropDownItems.Add(mk("Find a &screen or command", (s, e) => ShowCommandPalette(), Keys.Control | Keys.K));
+
 			var tools = new ToolStripMenuItem("&Tools");
 			tools.DropDownItems.Add(mk("&Parse", (s, e) => BtnParse_Click(s, e), Keys.F5));
+
+			var view = new ToolStripMenuItem("&View");
+			view.DropDownItems.Add(mk("Toggle &sidebar", (s, e) => ToggleNav(), Keys.Control | Keys.B));
+			view.DropDownItems.Add(mk("Toggle &dark mode", (s, e) => ToggleTheme(), Keys.Control | Keys.Shift | Keys.T));
 
 			var help = new ToolStripMenuItem("&Help");
 			help.DropDownItems.Add(mk("&Glossary", (s, e) => ShowScreen("Glossary")));
 			help.DropDownItems.Add(mk("&About", (s, e) => ShowAboutDialog()));
-			strip.Items.AddRange(new ToolStripItem[] { file, edit, tools, help });
+			strip.Items.AddRange(new ToolStripItem[] { file, edit, view, tools, help });
 			return strip;
 		}
 
@@ -266,17 +340,18 @@ namespace TLV_Parser
 		{
 			var strip = new StatusStrip
 			{
-				BackColor = Color.White,
+				BackColor = Theme.P.StatusBg,
 				SizingGrip = true,
-				Padding = new Padding(10, 2, 12, 2),
-				Font = new Font("Segoe UI", 9f)
+				Padding = new Padding(Theme.S.Md, 2, Theme.S.Md, 2),
+				Font = UiFonts.Micro
 			};
+			UiKit.Themed(strip, c => c.BackColor = Theme.P.StatusBg);
 
 			lblStatus = new ToolStripStatusLabel
 			{
 				Text = "●  Ready",
-				ForeColor = Color.FromArgb(34, 163, 105),
-				Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
+				ForeColor = Theme.P.PassBar,
+				Font = UiFonts.MicroStrong,
 				Spring = true,
 				TextAlign = ContentAlignment.MiddleLeft
 			};
@@ -284,7 +359,7 @@ namespace TLV_Parser
 			var asmVer = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
 			lblVersion = new ToolStripStatusLabel
 			{
-				Text = asmVer != null ? $"EMV TLV Parser  v{asmVer.ToString(3)}" : "EMV TLV Parser",
+				Text = asmVer != null ? $"EMV Toolkit  v{asmVer.ToString(3)}" : "EMV Toolkit",
 				ForeColor = TextSecondary,
 				TextAlign = ContentAlignment.MiddleRight
 			};
@@ -295,23 +370,28 @@ namespace TLV_Parser
 		}
 
 		// ── INPUT PANE ──────────────────────────────────────────────────
+		// Icon toolbar in the card header, the data well below it, and Parse as
+		// the single filled action.
 		private Control BuildInputPane()
 		{
-			var card = MakeCard();
+			var btnBrowse = UiKit.IconButton(Glyph.Open, "Open a file (Ctrl+O)", tips);
+			var btnCopy   = UiKit.IconButton(Glyph.Copy, "Copy parsed output", tips);
+			var btnSaveIc = UiKit.IconButton(Glyph.Save, "Save parsed output (Ctrl+S)", tips);
+			var btnClearIc= UiKit.IconButton(Glyph.Clear, "Clear input and output", tips);
+
+			var card = UiKit.SectionCard("Input", out var body, btnClearIc, btnSaveIc, btnCopy, btnBrowse);
+			body.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
 
 			var layout = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
 				ColumnCount = 1,
-				RowCount = 3,
-				BackColor = Color.Transparent,
-				Padding = new Padding(18, 14, 18, 14)
+				RowCount = 2,
+				BackColor = Color.Transparent
 			};
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
 			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 			layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-			var lblSection = MakeCaption("INPUT");
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
 			txtInput = new TextBox
 			{
@@ -320,86 +400,77 @@ namespace TLV_Parser
 				AcceptsReturn = true,
 				AcceptsTab = true,
 				Dock = DockStyle.Fill,
-				Font = new Font("Consolas", 10.25f),
+				Font = UiFonts.Mono,
 				BackColor = InputBg,
 				ForeColor = TextPrimary,
 				BorderStyle = BorderStyle.None,
-				Margin = new Padding(0, 0, 0, 10)
+				Margin = new Padding(0)
 			};
-			var inputWrap = Bordered(txtInput, 12);
+			UiKit.Themed(txtInput, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });
+			var inputWrap = UiKit.Sunken(txtInput);
+			inputWrap.Margin = new Padding(0, 0, 0, Theme.S.Md);
 
 			btnParse = UiKit.PrimaryButton("Parse", 120);
-			var btnBrowse = UiKit.GhostButton("Browse", 110);
-			btnClear = UiKit.GhostButton("Clear", 90, Danger);
-			btnSave = UiKit.GhostButton("Save", 90);
-			var btnCopy = UiKit.GhostButton("Copy", 90);
-
-			// One row at fixed proportions: the five actions never wrap onto a
-			// second line, however narrow the input pane is dragged.
-			var buttonRow = UiKit.ButtonGrid(
-				(btnParse, 28f), (btnBrowse, 20f), (btnCopy, 17f), (btnSave, 17f), (btnClear, 18f));
-			buttonRow.Margin = new Padding(0, 10, 0, 0);
+			btnSave = btnSaveIc;
+			btnClear = btnClearIc;
 
 			btnParse.Click += BtnParse_Click;
 			btnBrowse.Click += BtnBrowse_Click;
-			btnClear.Click += BtnClear_Click;
-			btnSave.Click += BtnSave_Click;
+			btnClearIc.Click += BtnClear_Click;
+			btnSaveIc.Click += BtnSave_Click;
 			btnCopy.Click += BtnCopy_Click;
 
-			layout.Controls.Add(lblSection, 0, 0);
-			layout.Controls.Add(inputWrap, 0, 1);
-			layout.Controls.Add(buttonRow, 0, 2);
-			card.Controls.Add(layout);
+			var actions = UiKit.ButtonRow(btnParse);
+			actions.Margin = new Padding(0);
+
+			layout.Controls.Add(inputWrap, 0, 0);
+			layout.Controls.Add(actions, 0, 1);
+			body.Controls.Add(layout);
 			return card;
 		}
 
 		// ── OUTPUT PANE ─────────────────────────────────────────────────
+		// Find bar with hit count and chevron navigation, then the output well
+		// over an empty state that shows until the first parse.
 		private Control BuildOutputPane()
 		{
-			var card = MakeCard();
+			var card = UiKit.SectionCard("Parsed output", out var body);
+			body.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
 
 			var layout = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
 				ColumnCount = 1,
-				RowCount = 3,
-				BackColor = Color.Transparent,
-				Padding = new Padding(18, 14, 18, 14)
+				RowCount = 2,
+				BackColor = Color.Transparent
 			};
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-			layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiKit.ControlHeight + Theme.S.Md));
 			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-			var lblSection = MakeCaption("PARSED OUTPUT");
-
-			// Search row
 			var searchRow = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill,
-				ColumnCount = 5,
+				ColumnCount = 4,
 				RowCount = 1,
-				Height = UiKit.ControlHeight,
-				AutoSize = false,
 				BackColor = Color.Transparent,
-				Margin = new Padding(0, 0, 0, 10)
+				Margin = new Padding(0, 0, 0, Theme.S.Md)
 			};
 			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
-			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
+			searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
 			searchRow.RowStyles.Add(new RowStyle(SizeType.Absolute, UiKit.ControlHeight));
 
 			txtSearch = new TextBox
 			{
-				Font = new Font("Segoe UI", 10f),
+				Font = UiFonts.Body,
 				BackColor = InputBg,
 				ForeColor = TextPrimary,
 				BorderStyle = BorderStyle.None,
-				PlaceholderText = "Search output (Ctrl+F)...",
+				PlaceholderText = "Find in output (Ctrl+F)",
 				Dock = DockStyle.Fill
 			};
-			// Same bordered shell, height and focus accent as the form inputs.
 			var searchWrap = UiKit.InputShell(txtSearch);
 			searchWrap.Margin = new Padding(0);
 			searchWrap.Dock = DockStyle.Fill;
@@ -407,45 +478,44 @@ namespace TLV_Parser
 			txtSearch.TextChanged += TxtSearch_TextChanged;
 			txtSearch.KeyDown += TxtSearch_KeyDown;
 
-			btnSearchPrev = UiKit.GhostButton("Prev", 68);
-			btnSearchPrev.Dock = DockStyle.Fill;
-			btnSearchPrev.Margin = new Padding(8, 0, 0, 0);
-			btnSearchPrev.Click += BtnSearchPrev_Click;
-
-			// Ghost, not filled: Parse is the only primary action on this tab.
-			btnSearchNext = UiKit.GhostButton("Next", 68);
-			btnSearchNext.Dock = DockStyle.Fill;
-			btnSearchNext.Margin = new Padding(8, 0, 0, 0);
-			btnSearchNext.Click += BtnSearchNext_Click;
-
-			btnSearchClear = UiKit.GhostButton("Reset", 76, Danger);
-			btnSearchClear.Dock = DockStyle.Fill;
-			btnSearchClear.Margin = new Padding(8, 0, 0, 0);
-			btnSearchClear.Click += BtnSearchClear_Click;
-
 			lblSearchStatus = new Label
 			{
 				Text = "",
-				Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+				Font = UiFonts.Micro,
 				ForeColor = LabelCaption,
 				AutoSize = false,
 				Dock = DockStyle.Fill,
-				Margin = new Padding(12, 0, 0, 0),
-				TextAlign = ContentAlignment.MiddleLeft,
+				Margin = new Padding(Theme.S.Md, 0, Theme.S.Xs, 0),
+				TextAlign = ContentAlignment.MiddleRight,
 				BackColor = Color.Transparent
 			};
+			UiKit.Themed(lblSearchStatus, c => c.ForeColor = Theme.P.InkFaint);
+
+			btnSearchPrev = UiKit.IconButton(Glyph.ChevronUp, "Previous match (Shift+Enter)", tips);
+			btnSearchPrev.Dock = DockStyle.Fill;
+			btnSearchPrev.Margin = new Padding(0);
+			btnSearchPrev.Click += BtnSearchPrev_Click;
+
+			btnSearchNext = UiKit.IconButton(Glyph.ChevronDown, "Next match (Enter)", tips);
+			btnSearchNext.Dock = DockStyle.Fill;
+			btnSearchNext.Margin = new Padding(2, 0, 0, 0);
+			btnSearchNext.Click += BtnSearchNext_Click;
+
+			// The reset action now lives on the find box itself via Escape.
+			btnSearchClear = UiKit.IconButton(Glyph.Close, "Clear the search (Esc)", tips);
+			btnSearchClear.Visible = false;
+			btnSearchClear.Click += BtnSearchClear_Click;
 
 			searchRow.Controls.Add(searchWrap, 0, 0);
-			searchRow.Controls.Add(btnSearchPrev, 1, 0);
-			searchRow.Controls.Add(btnSearchNext, 2, 0);
-			searchRow.Controls.Add(btnSearchClear, 3, 0);
-			searchRow.Controls.Add(lblSearchStatus, 4, 0);
+			searchRow.Controls.Add(lblSearchStatus, 1, 0);
+			searchRow.Controls.Add(btnSearchPrev, 2, 0);
+			searchRow.Controls.Add(btnSearchNext, 3, 0);
 
 			txtOutput = new RichTextBox
 			{
 				Dock = DockStyle.Fill,
 				ReadOnly = true,
-				Font = new Font("Consolas", 10.75f, FontStyle.Regular),
+				Font = UiFonts.Mono,
 				BackColor = InputBg,
 				ForeColor = TextPrimary,
 				BorderStyle = BorderStyle.None,
@@ -454,124 +524,43 @@ namespace TLV_Parser
 				ScrollBars = RichTextBoxScrollBars.Both,
 				Margin = new Padding(0)
 			};
-			var outputWrap = Bordered(txtOutput, 12);
+			UiKit.Themed(txtOutput, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });
 
-			layout.Controls.Add(lblSection, 0, 0);
-			layout.Controls.Add(searchRow, 0, 1);
-			layout.Controls.Add(outputWrap, 0, 2);
-			card.Controls.Add(layout);
+			// Both fill the same cell; the empty state sits on top until the
+			// first parse puts text in the box.
+			emptyOutput = UiKit.EmptyState(Glyph.Empty, "Nothing parsed yet",
+				"Paste XEMV or TLV data on the left and press Parse, or open a file from the input toolbar.");
+			var well = UiKit.Sunken(txtOutput);
+			var stack = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+			stack.Controls.Add(emptyOutput);
+			stack.Controls.Add(well);
+			emptyOutput.BringToFront();
+			txtOutput.TextChanged += (s, e) => emptyOutput.Visible = txtOutput.TextLength == 0;
+
+			layout.Controls.Add(searchRow, 0, 0);
+			layout.Controls.Add(stack, 0, 1);
+			body.Controls.Add(layout);
 			return card;
 		}
 
-		// ── SHARED UI HELPERS ───────────────────────────────────────────
-		private Panel MakeCard()
+		// ── MENU RENDERER ───────────────────────────────────────────────
+		// Reads the palette on each call so the menu follows the theme.
+		private class ShellMenuColors : ProfessionalColorTable
 		{
-			var card = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = CardBg,
-				Margin = new Padding(0)
-			};
-			card.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-			};
-			return card;
-		}
-
-		private Label MakeCaption(string text) => new Label
-		{
-			Text = text,
-			Dock = DockStyle.Fill,
-			Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-			ForeColor = LabelCaption,
-			TextAlign = ContentAlignment.MiddleLeft,
-			BackColor = Color.Transparent
-		};
-
-		private Panel Bordered(Control inner, int padding)
-		{
-			var wrap = new Panel
-			{
-				Dock = DockStyle.Fill,
-				BackColor = inner.BackColor,
-				Padding = new Padding(padding),
-				Margin = new Padding(0)
-			};
-			wrap.Paint += (s, e) =>
-			{
-				using var pen = new Pen(BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, wrap.Width - 1, wrap.Height - 1);
-			};
-			inner.Dock = DockStyle.Fill;
-			wrap.Controls.Add(inner);
-			return wrap;
-		}
-
-		private Button PrimaryButton(string text, int width)
-		{
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 36,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Primary,
-				ForeColor = Color.White,
-				Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 8, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 0;
-			btn.FlatAppearance.MouseOverBackColor = PrimaryHover;
-			btn.FlatAppearance.MouseDownBackColor = PrimaryPress;
-			return btn;
-		}
-
-		private Button GhostButton(string text, int width, Color? accent = null)
-		{
-			var c = accent ?? Primary;
-			var btn = new Button
-			{
-				Text = text,
-				Width = width,
-				Height = 36,
-				FlatStyle = FlatStyle.Flat,
-				BackColor = Color.White,
-				ForeColor = c,
-				Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-				Cursor = Cursors.Hand,
-				TextAlign = ContentAlignment.MiddleCenter,
-				Margin = new Padding(0, 0, 8, 0),
-				UseVisualStyleBackColor = false
-			};
-			btn.FlatAppearance.BorderSize = 1;
-			btn.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 228);
-			btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(245, 248, 252);
-			btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(232, 238, 246);
-			btn.MouseEnter += (s, e) => btn.FlatAppearance.BorderColor = c;
-			btn.MouseLeave += (s, e) => btn.FlatAppearance.BorderColor = Color.FromArgb(210, 218, 228);
-			return btn;
-		}
-
-		// ── MENU RENDERER (subtle selection color) ──────────────────────
-		private class LightMenuColors : ProfessionalColorTable
-		{
-			public override Color MenuItemSelected => Color.FromArgb(232, 240, 250);
-			public override Color MenuItemSelectedGradientBegin => Color.FromArgb(232, 240, 250);
-			public override Color MenuItemSelectedGradientEnd => Color.FromArgb(232, 240, 250);
-			public override Color MenuItemPressedGradientBegin => Color.FromArgb(216, 228, 244);
-			public override Color MenuItemPressedGradientEnd => Color.FromArgb(216, 228, 244);
-			public override Color MenuItemBorder => Color.FromArgb(205, 218, 236);
-			public override Color MenuBorder => Color.FromArgb(210, 218, 228);
-			public override Color ToolStripBorder => Color.FromArgb(226, 231, 238);
-			public override Color ImageMarginGradientBegin => Color.White;
-			public override Color ImageMarginGradientMiddle => Color.White;
-			public override Color ImageMarginGradientEnd => Color.White;
-			public override Color ToolStripDropDownBackground => Color.White;
+			public override Color MenuItemSelected => Theme.P.AccentSubtle;
+			public override Color MenuItemSelectedGradientBegin => Theme.P.AccentSubtle;
+			public override Color MenuItemSelectedGradientEnd => Theme.P.AccentSubtle;
+			public override Color MenuItemPressedGradientBegin => Theme.Mix(Theme.P.AccentSubtle, Theme.P.Accent, 0.15);
+			public override Color MenuItemPressedGradientEnd => Theme.Mix(Theme.P.AccentSubtle, Theme.P.Accent, 0.15);
+			public override Color MenuItemBorder => Theme.P.AccentRing;
+			public override Color MenuBorder => Theme.P.LineStrong;
+			public override Color ToolStripBorder => Theme.P.Line;
+			public override Color ImageMarginGradientBegin => Theme.P.Surface;
+			public override Color ImageMarginGradientMiddle => Theme.P.Surface;
+			public override Color ImageMarginGradientEnd => Theme.P.Surface;
+			public override Color ToolStripDropDownBackground => Theme.P.Surface;
+			public override Color SeparatorDark => Theme.P.Line;
+			public override Color SeparatorLight => Theme.P.Line;
 		}
 	}
 }

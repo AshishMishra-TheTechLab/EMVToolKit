@@ -4,6 +4,12 @@
     <Compile Update="AlertForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="AluScreen.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="ApplicationSelectionForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="CaCreatorForm.cs">
       <SubType>UserControl</SubType>
     </Compile>
@@ -21,6 +27,9 @@
     </Compile>
     <Compile Update="CertificationForm.cs">
       <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="CommandPalette.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Update="CompareForm.cs">
       <SubType>UserControl</SubType>
@@ -51,6 +60,9 @@
     </Compile>
     <Compile Update="SyncedRichTextBox.cs">
       <SubType>Component</SubType>
+    </Compile>
+    <Compile Update="Toast.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Update="TransactionProgressForm.cs">
       <SubType>Form</SubType>

@@ -7,6 +7,44 @@ namespace TLV_Parser.Tests;
 // interface, the footer stays short, and the CPACE AID is known.
 public class ProgressMarkingTests
 {
+	[Fact]
+	public void Progress_window_Close_button_is_available_during_a_read()
+	{
+		using var progress = new TransactionProgressForm("Reading the card");
+		var close = All(progress).OfType<Button>().Single(b => b.Text == "Close");
+		Assert.True(close.Enabled);
+	}
+
+	[Fact]
+	public void Failed_offline_test_parent_shows_the_exact_reason()
+	{
+		OnSta(() =>
+		{
+			using var progress = new TransactionProgressForm("Offline tests");
+			progress.Step("PASS TEST CDA on 2nd GEN AC (contactless)");
+			progress.Step("SECOND GENERATE AC — CDA");
+			progress.Step("PASS RESULT FAIL");
+			var result = new CardReadResult();
+			result.OfflineTests.Add(new OfflineTestResult
+			{
+				Name = "CDA on 2nd GEN AC",
+				Interface = "contactless",
+				Status = StageStatus.Fail,
+				Summary = "CDA FAILED: transaction-data hash mismatch"
+			});
+			progress.MarkResults(result);
+			Assert.Contains(progress.PassTexts, text => text.Contains("transaction-data hash mismatch"));
+		});
+	}
+
+	private static IEnumerable<Control> All(Control root)
+	{
+		foreach (Control control in root.Controls)
+		{
+			yield return control;
+			foreach (var child in All(control)) yield return child;
+		}
+	}
 	private static void OnSta(Action body)
 	{
 		Exception? failure = null;
