@@ -1,4 +1,5 @@
 {
+  "kernel": "07",
   "_note": "UnionPay (RID A000000333) proprietary tags. Not yet sourced: run the extractor on a UnionPay perso XML and paste the tag/name pairs here. Until then proprietary tags show as scheme-specific/unnamed.",
   "aids": ["A000000333010101", "A000000333010102", "A000000333010103", "A000000333010106"],
   "iad": {"prefixes": ["07", "08", "0F"], "lengths": []},

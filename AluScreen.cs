@@ -15,7 +15,8 @@ namespace TLV_Parser
 		private readonly TreeView _tree;
 		private readonly RichTextBox _output;
 		private readonly Label _summary;
-		private readonly Button _export;
+		private readonly Button _export, _map;
+		private AluLayout? _layout;
 		private readonly EmvTlvParser _parser = new();
 		private AluFile? _alu;
 		private string _name = "";
@@ -25,12 +26,15 @@ namespace TLV_Parser
 		{
 			Dock = DockStyle.Fill; BackColor = UiKit.Canvas; Font = UiFonts.Body;
 			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
-			var open = UiKit.PrimaryButton("Open ALU…", 130, Glyph.Open, "Open a MULTOS ALU file (.alu)");
-			_export = UiKit.GhostButton("Export (masked)", 150, Glyph.Export, "Save the decoded data as text, with sensitive values masked");
+			var open = UiKit.PrimaryButton("Open ALU…", 150, Glyph.Open, "Open a MULTOS ALU file (.alu)");
+			_export = UiKit.GhostButton("Export (masked)", 185, Glyph.Export, "Save the decoded data as text, with sensitive values masked");
 			_export.Enabled = false;
+			_map = UiKit.GhostButton("Map from XEMV…", 190, Glyph.Open, "Load the XEMV / TLV data this ALU was personalised from (or a card's XEMV) to name the fields of its internal area");
+			_map.Enabled = false;
+			_map.Click += (s, e) => MapFromFile();
 			open.Click += (s, e) => OpenFile();
 			_export.Click += (s, e) => Export();
-			var card = UiKit.SectionCard("ALU file", out var body, _export, open);
+			var card = UiKit.SectionCard("ALU file", out var body, _export, _map, open);
 			body.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
 
 			_summary = new Label { Dock = DockStyle.Top, Height = 40, ForeColor = UiKit.TextSecondary, Text = "Open a MULTOS ALU file, or drop one here. The PAN is masked; keys show only their KCV.", AutoEllipsis = true };
@@ -75,9 +79,10 @@ namespace TLV_Parser
 			}
 			alu.FindKeys(alu.Pan.Length > 0 ? KeyStore.ForPan(alu.Pan) : null);
 			_alu = alu; _name = MaskedName(name);
+			_layout = AluLayout.Load(alu.AppletId);
 			_parser.UseScheme(Scheme);
 			Build();
-			_export.Enabled = true;
+			_export.Enabled = true; _map.Enabled = true;
 			return true;
 		}
 
@@ -230,7 +235,9 @@ namespace TLV_Parser
 			w.Line();
 		}
 
-		private void WriteTlv(Writer w, string hex, int depth)
+		// decode = false: a spare template (zero values) is listed without the
+		// Parser's decoding, which would only report its zeros as invalid data.
+		private void WriteTlv(Writer w, string hex, int depth, bool decode = true)
 		{
 			foreach (var (tag, value) in Ber.Walk(hex))
 			{
@@ -239,8 +246,9 @@ namespace TLV_Parser
 				w.Add(", Tag Name: ", ColLabel); w.Add(_parser.GetTagName(tag), ColName);
 				w.Add(", Length: ", ColLabel); w.Add((value.Length / 2).ToString("X2"), ColLength);
 				w.Add(", Value: ", ColLabel);
-				if (Constructed(tag)) { w.Add(Sensitive.MaskTlvHex(value), ColValue); w.Line(); WriteTlv(w, value, depth + 1); continue; }
-				ValueSegments(w, DescribeMasked(tag, value));
+				if (Constructed(tag)) { w.Add(Sensitive.MaskTlvHex(value), ColValue); w.Line(); WriteTlv(w, value, depth + 1, decode); continue; }
+				if (decode) ValueSegments(w, DescribeMasked(tag, value));
+				else w.Add(Sensitive.IsSensitive(tag) ? Sensitive.Value(tag, value) : value, ColNote, bold: false);
 				w.Line();
 			}
 		}
@@ -357,8 +365,8 @@ namespace TLV_Parser
 		{
 			if (header) Section(w, $"Card record {r.Number}");
 			RecordHeader(w, "Record", r.Number.ToString(), r.Offset.ToString("X4"), r.Length);
-			if (r.Blank) Note(w, "\tNot personalised: a spare template with zero values.");
-			WriteTlv(w, HexUtil.Hex(_alu!.Data, r.Offset, r.Length), 0);
+			if (r.Blank) Note(w, "\tNot personalised: a spare template with zero values (listed, not decoded). The card's data is in the personalised records.");
+			WriteTlv(w, HexUtil.Hex(_alu!.Data, r.Offset, r.Length), 0, decode: !r.Blank);
 		}
 
 		private void WriteKeys(Writer w)
@@ -381,9 +389,50 @@ namespace TLV_Parser
 
 		private void WriteInternal(Writer w)
 		{
+			var a = _alu!;
 			Section(w, "Application internal area");
-			Note(w, "The application's own parameters, counters and keys. Not shown: it holds secret keys in clear; its layout is mapped in phase 2.");
-			foreach (var (s, l) in _alu!.InternalAreas()) { w.Add($"\t0x{s:X4}–0x{s + l - 1:X4}", ColRecord); w.Add($"  ({l} bytes)  not shown", ColNote, bold: false); w.Line(); }
+			if (_layout is { Fields.Count: > 0 } lay)
+			{
+				Note(w, $"Fields mapped for {lay.Applet} (learnt {lay.Learnt}); the bytes in between stay hidden. Keys show by KCV only.");
+				foreach (var f in lay.Fields.Where(f => f.Offset + f.Length <= a.Data.Length))
+				{
+					string v = HexUtil.Hex(a.Data, f.Offset, f.Length);
+					w.Add($"\t0x{f.Offset:X4}  ", ColRecord);
+					w.Add("Tag: ", ColLabel); w.Add(f.Tag.PadLeft(4), ColTag);
+					w.Add(", Tag Name: ", ColLabel); w.Add(f.Name, ColName);
+					w.Add(", Length: ", ColLabel); w.Add(f.Length.ToString("X2"), ColLength);
+					w.Add(", Value: ", ColLabel);
+					if (f.Key) w.Add(Sensitive.Key(f.Length, KcvOf(v)), ColValue);
+					else ValueSegments(w, DescribeMasked(f.Tag, v));
+					w.Line();
+				}
+			}
+			else Note(w, "The application's own parameters, counters and keys. Not shown: it holds secret keys in clear. Map from XEMV… names its fields from the data this ALU was personalised from.");
+			foreach (var (s, l) in a.InternalAreas()) { w.Add($"\t0x{s:X4}–0x{s + l - 1:X4}", ColRecord); w.Add($"  ({l} bytes)  unmapped bytes not shown", ColNote, bold: false); w.Line(); }
+		}
+
+		private static string KcvOf(string key) { try { return key.Length is 32 or 48 ? EmvCrypto.Kcv(key) : "—"; } catch { return "—"; } }
+
+		// Learn the internal layout from the perso data and keep it for this applet.
+		public int MapFrom(string persoText)
+		{
+			if (_alu == null) return 0;
+			var learnt = AluMapper.Learn(_alu, persoText, _alu.AppletId);
+			if (learnt.Fields.Count == 0) return 0;
+			learnt.Save();
+			_layout = learnt;
+			Build();
+			return learnt.Fields.Count;
+		}
+
+		private void MapFromFile()
+		{
+			using var dlg = new OpenFileDialog { Title = "XEMV / TLV data of this card", Filter = "Text (*.txt;*.xemv)|*.txt;*.xemv|All files (*.*)|*.*" };
+			if (dlg.ShowDialog(this) != DialogResult.OK) return;
+			int n;
+			try { n = MapFrom(File.ReadAllText(dlg.FileName)); }
+			catch (Exception ex) { Msg.Show($"The data could not be read.\n\n{ex.Message}", "ALU Viewer", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+			Msg.Show(n > 0 ? $"{n} fields of the internal area were named and saved for {_alu!.AppletId}. Later ALUs of this applet show them too." : "No value of that data was found exactly once in the internal area: check it belongs to this card.", "ALU Viewer", MessageBoxButtons.OK, n > 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 		}
 
 		// ── Export and tests ─────────────────────────────────────────────────

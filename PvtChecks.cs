@@ -658,6 +658,21 @@ namespace TLV_Parser
 			c = C(g, "SCH 050", "The application carries a label (50) for the terminal to display");
 			string? label = Ber.Find(Ber.Find(r.Fci, "A5") ?? r.Fci, "50") ?? img.First("50");
 			if (label != null) Ok(c, $"Application label present (\"{System.Text.Encoding.ASCII.GetString(HexUtil.Bytes(label))}\")."); else Warn(c, "No application label (50) in the FCI.");
+
+			// The contactless kernel the PPSE entry announces (EMV Book B: 9F2A,
+			// byte 1 bits 6-1 = the short kernel ID) must be the scheme's kernel.
+			c = C(g, "SCH 060", $"The PPSE announces the {scheme.Name} contactless kernel (9F2A)");
+			string bf0c = Ber.Find(Ber.Find(Ber.Inner6F(r.PpseFciRaw), "A5") ?? "", "BF0C") ?? "";
+			var entry = Ber.All(bf0c, "61").FirstOrDefault(e => (Ber.Find(e, "4F") ?? "").Equals(r.Aid, StringComparison.OrdinalIgnoreCase)) ?? Ber.All(bf0c, "61").FirstOrDefault();
+			if (scheme.Kernel.Length == 0) Na(c, $"no fixed kernel is defined for {scheme.Name}");
+			else if (r.PpseFciRaw.Length == 0 || entry == null) Na(c, "no PPSE entry on this interface");
+			else if (Ber.Find(entry, "9F2A") is not { Length: >= 2 } kid) Ok(c, $"No kernel identifier (9F2A) in the PPSE entry: the terminal picks kernel {scheme.Kernel} from the AID, which is allowed.");
+			else
+			{
+				int shortId = Convert.ToInt32(kid.Substring(0, 2), 16) & 0x3F, want = Convert.ToInt32(scheme.Kernel, 16);
+				if (shortId == want) Ok(c, $"Kernel identifier {kid}: kernel {shortId}, as {scheme.Name} requires.");
+				else Bad(c, $"Kernel identifier {kid} names kernel {shortId}; {scheme.Name} cards use kernel {want}.");
+			}
 		}
 
 		// Groups named by where the case belongs (Contact · …, Contactless · …,

@@ -5,7 +5,7 @@
   },
   "projects": {
     "D:\\Code\\TLV_Parser\\TLV_Parser.csproj": {
-      "version": "1.1.2486.624",
+      "version": "1.1.2490.568",
       "restore": {
         "projectUniqueName": "D:\\Code\\TLV_Parser\\TLV_Parser.csproj",
         "projectName": "TLV_Parser",
@@ -49,6 +49,12 @@
       "frameworks": {
         "net8.0-windows7.0": {
           "targetAlias": "net8.0-windows",
+          "dependencies": {
+            "PdfPig": {
+              "target": "Package",
+              "version": "[0.1.9, )"
+            }
+          },
           "imports": [
             "net461",
             "net462",

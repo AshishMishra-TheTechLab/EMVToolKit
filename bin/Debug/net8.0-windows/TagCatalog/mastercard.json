@@ -1,4 +1,5 @@
 {
+  "kernel": "02",
   "_note": "MasterCard M/Chip Advance proprietary tags. Migrated from the previous built-in dictionary (which applied these names to every scheme).",
   "aids": ["A0000000041010", "A0000000043060", "A0000000046000", "A0000000042203"],
   "iad": {"prefixes": [], "lengths": [18, 32]},

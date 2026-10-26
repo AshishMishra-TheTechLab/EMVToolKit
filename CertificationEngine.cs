@@ -586,9 +586,9 @@ namespace TLV_Parser
 			string arqc = "1234123412341234";
 			string skMac = EmvCrypto.SessionKeyForScript(issMac, arqc);
 			string header = "84240000" + "08";
-			string mac = EmvCrypto.Mac(skMac, k.Atc + arqc + header);
+			string mac = EmvCrypto.Mac(skMac, EmvCrypto.ScriptMacInput(header, k.Atc, arqc, "", k.ScriptMacOrder));
 			r.Evidence.Add($"Reference: ARQC {arqc}, SK-SMI {skMac}");
-			r.Evidence.Add($"PIN UNBLOCK command: {header}{mac}   (MAC over ATC || ARQC || header)");
+			r.Evidence.Add($"PIN UNBLOCK command: {header}{mac}   (MAC over {EmvCrypto.ScriptMacOrderText(k.ScriptMacOrder)})");
 			if (!macOk || !encOk) return r.Set(CheckStatus.Fail, "Secure messaging keys on the card do not derive from the IMKs given");
 			return r.Set(CheckStatus.Pass, "Script keys match; issuer scripts would MAC correctly");
 		}

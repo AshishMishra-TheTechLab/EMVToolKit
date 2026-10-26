@@ -16,6 +16,7 @@ namespace TLV_Parser
 		public Func<IReadOnlyList<CardApplication>, string?>? SelectApplication;   // null result cancels selection
 		public bool GetData = true;              // GET DATA for ATC, last online ATC, PIN try counter, log format
 		public bool ReadLog = true;              // follow 9F4D: GET DATA 9F4F and the log records
+		public Func<bool, string?, string?>? AskPin;   // (enciphered, PIN try counter) → the PIN, or null to go on without one; asked when an offline PIN rule applies and none was typed
 		public bool FullRead;                    // Read Card: also every record of SFI 1-20 outside the AFL and every GET DATA object the scheme defines, for the full XEMV image
 		public Dictionary<string, string> Terminal = new(StringComparer.OrdinalIgnoreCase);   // terminal data that beats the defaults (tag → hex)
 		public Func<string, string, RsaPublicKey?>? CaLookup;   // (RID, CA index) → CA public key, for offline data authentication

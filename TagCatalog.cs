@@ -57,6 +57,7 @@ namespace TLV_Parser
 		public IReadOnlyList<string> RecommendedContactless { get; init; } = Array.Empty<string>();
 		public IReadOnlyList<string> GetData { get; init; } = Array.Empty<string>();
 		public string Note { get; init; } = "";
+		public string Kernel { get; init; } = "";        // EMV Book B contactless kernel ID the scheme's cards announce in the PPSE (9F2A): 02 Mastercard, 03 Visa, 04 Amex, 06 Discover, 07 UnionPay; empty = not fixed
 		public bool IsUser { get; init; }            // defined in the user's own scheme folder
 		public string FilePath { get; init; } = "";
 
@@ -139,7 +140,7 @@ namespace TLV_Parser
 			var tags = LoadTagFile(path, name, out string? err);
 			var aids = new List<string>(); var pre = new List<string>(); var lens = new List<int>();
 			var reqC = new List<string>(); var reqCl = new List<string>(); var recC = new List<string>(); var recCl = new List<string>(); var gd = new List<string>();
-			string note = "";
+			string note = "", kernel = "";
 			try
 			{
 				if (File.Exists(path))
@@ -161,6 +162,7 @@ namespace TLV_Parser
 					if (root.TryGetProperty("required", out var req)) { Strings(req, "contact", reqC); Strings(req, "contactless", reqCl); }
 					if (root.TryGetProperty("recommended", out var rec)) { Strings(rec, "contact", recC); Strings(rec, "contactless", recCl); }
 					if (root.TryGetProperty("_note", out var n2)) note = n2.GetString() ?? "";
+					if (root.TryGetProperty("kernel", out var k2) && k2.ValueKind == JsonValueKind.String) kernel = (k2.GetString() ?? "").Trim().ToUpperInvariant();
 				}
 			}
 			catch (Exception ex) { err ??= $"Could not read the scheme definition in {path}: {ex.Message}"; }
@@ -169,7 +171,7 @@ namespace TLV_Parser
 			{
 				Name = name, Rid = rid, File = file, Tags = tags, LoadError = err, FilePath = path, IsUser = isUser, Note = note,
 				Aids = aids, IadPrefixes = pre, IadLengths = lens, RequiredContact = reqC, RequiredContactless = reqCl,
-				RecommendedContact = recC, RecommendedContactless = recCl, GetData = gd
+				RecommendedContact = recC, RecommendedContactless = recCl, GetData = gd, Kernel = kernel
 			};
 		}
 

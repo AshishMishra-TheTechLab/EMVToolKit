@@ -66,6 +66,9 @@ namespace TLV_Parser
 
 			var card = UiKit.SectionCard(title, out var body);
 			body.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
+			// Which reader the card is expected in, or being read in.
+			_reader = new Label { Dock = DockStyle.Top, Height = 28, Font = UiFonts.BodyStrong, ForeColor = Theme.P.Accent, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Text = "" };
+			UiKit.Themed(_reader, c => c.ForeColor = Theme.P.Accent);
 
 			_footer = new UiKit.Banner { Dock = DockStyle.Bottom, Margin = new Padding(0, Theme.S.Md, 0, 0) };
 			_footer.Set(Theme.Status.Info, "Working…");
@@ -76,6 +79,7 @@ namespace TLV_Parser
 
 			body.Controls.Add(UiKit.Sunken(_tree, Theme.S.Sm));
 			body.Controls.Add(_prompt);
+			body.Controls.Add(_reader);
 			body.Controls.Add(_footer);
 			body.Controls.Add(buttons);
 
@@ -127,8 +131,24 @@ namespace TLV_Parser
 
 		// Called on the UI thread for every section the run enters. A title of
 		// the form "PASS …" opens a new branch for the next pass over the card.
+		private readonly Label _reader;
+		private string _waitFor = "";
+		public string ReaderText => _reader.Text;
+
+		// "Waiting for the card on: …" while the card is expected, "Reader: …" once it answers.
+		public void SetReader(string reader, bool waiting)
+		{
+			if (waiting) _waitFor = reader;
+			_reader.Text = reader.Length == 0 ? "" : waiting ? $"Waiting for the card on: {reader}" : $"Reader: {reader}";
+		}
+
+		private string OnReader() => _waitFor.Length > 0 ? $" ({_waitFor})" : "";
+
 		public void Step(string title)
 		{
+			// Reader announcements from the run, not steps of their own.
+			if (title.StartsWith("READER WAIT ", StringComparison.OrdinalIgnoreCase)) { SetReader(title.Substring(12), waiting: true); return; }
+			if (title.StartsWith("READER ", StringComparison.OrdinalIgnoreCase)) { SetReader(title.Substring(7), waiting: false); return; }
 			if (title.StartsWith("PASS RETRY", StringComparison.OrdinalIgnoreCase))
 			{
 				// The card left the field: the step is marked, the branch stays open for the retry.
@@ -158,8 +178,8 @@ namespace TLV_Parser
 				return;
 			}
 			// The wait for the card on the other interface gets a moving picture, not just a line.
-			if (title.StartsWith("TAP THE CARD", StringComparison.OrdinalIgnoreCase)) { _prompt.Show(CardPromptPanel.PromptMode.Tap, title.Contains("AGAIN") ? "Tap again and hold the card still until the steps finish" : "Tap the card on the contactless reader and hold it there"); _promptOn = true; }
-			else if (title.StartsWith("INSERT THE CARD", StringComparison.OrdinalIgnoreCase)) { _prompt.Show(CardPromptPanel.PromptMode.Insert, title.Contains("AGAIN") ? "Insert the card again and leave it until the steps finish" : "Insert the card, chip first, and leave it in the reader"); _promptOn = true; }
+			if (title.StartsWith("TAP THE CARD", StringComparison.OrdinalIgnoreCase)) { _prompt.Show(CardPromptPanel.PromptMode.Tap, (title.Contains("AGAIN") ? "Tap again and hold the card still until the steps finish" : "Tap the card on the contactless reader and hold it there") + OnReader()); _promptOn = true; }
+			else if (title.StartsWith("INSERT THE CARD", StringComparison.OrdinalIgnoreCase)) { _prompt.Show(CardPromptPanel.PromptMode.Insert, (title.Contains("AGAIN") ? "Insert the card again and leave it until the steps finish" : "Insert the card, chip first, and leave it in the reader") + OnReader()); _promptOn = true; }
 			else if (_promptOn) { _prompt.Stop(); _promptOn = false; }
 
 			Finish(_current, "✔", Pass);

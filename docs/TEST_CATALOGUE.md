@@ -6,14 +6,14 @@ Every test case the application runs, as of 2026-10-12. Generated from the sourc
 
 | # | Area | Where it runs | Test cases |
 |---|---|---|---|
-| 1 | Validation checks | Card Reader: Read Card and Run Transaction | 132 |
+| 1 | Validation checks | Card Reader: Read Card and Run Transaction | 133 |
 | 2 | Transaction stages | Card Reader: Run Transaction (contact and contactless) | 22 |
 | 3 | Offline cryptography tests | Card Reader: Run Transaction > selection box | 5 |
 | 4 | CVV / PVV tests | Card Reader: Run Transaction > selection box | 5 |
 | 5 | Certification checks | Certification screen (perso file) | 17 |
-| | **Total** | | **181** |
+| | **Total** | | **182** |
 
-## 1. Validation checks (132)
+## 1. Validation checks (133)
 
 Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Checks the plan does not cover are left out of the report.
 
@@ -29,7 +29,7 @@ Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Ch
 | Rules | 28 |
 | Application FCI | 12 |
 | PSE vs application | 4 |
-| Scheme | 7 |
+| Scheme | 8 |
 | MagStripe | 15 |
 | ICC vs magstripe | 6 |
 
@@ -198,6 +198,7 @@ Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Ch
 | 107 | SCH 030 | Mastercard contactless: the AIP announces EMV mode (byte 2 bit 8) |
 | 108 | SCH 040 | Visa contactless: the card completes in the GPO (qVSDC) |
 | 109 | SCH 050 | The application carries a label (50) for the terminal to display |
+| – | SCH 060 | The PPSE announces the scheme's contactless kernel (9F2A) |
 
 ### MagStripe
 

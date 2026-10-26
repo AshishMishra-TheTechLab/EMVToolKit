@@ -150,4 +150,26 @@ public class AluTests
 		Assert.Contains("United Arab Emirates", all);
 		Assert.Contains("AED", all);
 	}
+
+	[Fact]
+	public void A_spare_template_is_listed_without_decoding_and_a_zero_PAN_is_never_verified()
+	{
+		Assert.Contains("[Invalid PAN: all zeros (not personalised)]", new EmvTlvParser().Describe("5A", "0000000000000000"));
+		Assert.Contains("[Invalid PAN: all zeros (not personalised)]", new EmvTlvParser().Describe("57", "0000000000000000D00000000000000000000F"));
+
+		string blank = T("70", T("5A", "0000000000000000") + T("5F24", "000000") + T("5F28", "0000"));
+		string real = T("70", T("5A", Pan) + T("5F34", Psn) + T("5F24", "301231"));
+		string data = "5A00005A0000" + new string('A', 64) + blank + real;
+		string dir = T("61", T("4F", "A0000000031010"));
+		string alu = new string('0', 16) + "0001" + "08" + Len2(data) + data + Len2(dir) + dir + "0000" + "0000" + "0000";
+		using var screen = new AluScreen { KeyStore = Store(false) };
+		Assert.True(screen.Load(HexUtil.Bytes(alu), "x.alu", quiet: true));
+		Assert.Equal(Pan, screen.Alu!.Pan);                       // the header PAN comes from the personalised record
+		string all = screen.ExportText();
+		Assert.Contains("spare template with zero values (listed, not decoded)", all);
+		Assert.DoesNotContain("00000000XXXX0000  -->", all);       // the zeros are not decoded
+		Assert.DoesNotContain("[Invalid Date]", all);
+		Assert.DoesNotContain("[Invalid Country Code]", all);
+		Assert.Contains("47613400XXXX0019  -->  47613400XXXX0019 [PAN Verified]", all);   // the real record is
+	}
 }

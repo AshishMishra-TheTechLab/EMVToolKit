@@ -254,6 +254,13 @@ namespace TLV_Parser
 						o.Results = $"{code:X2}{cond:X2}01"; o.Summary = "Rule says fail CVM processing"; o.Status = StageStatus.Warn; return o;
 					default:   // 01, 03 plaintext offline PIN; 04, 05 enciphered offline PIN (+ signature)
 						bool enciphered = method is 0x04 or 0x05;
+						// No PIN typed in the selection box: ask the operator now.
+						if (string.IsNullOrEmpty(offlinePin) && opt.AskPin != null)
+						{
+							r.Trace.Add($"  Offline {(enciphered ? "enciphered" : "plaintext")} PIN required: asking the operator");
+							offlinePin = opt.AskPin(enciphered, r.Data.TryGetValue("9F17", out var tries) ? tries : null) ?? "";
+							r.Trace.Add(offlinePin.Length > 0 ? "  PIN entered by the operator (not shown)" : "  Operator skipped the PIN");
+						}
 						if (string.IsNullOrEmpty(offlinePin))
 						{
 							SetTvr(r, 3, Tvr3PinNotEntered); SetTvr(r, 3, Tvr3CvmNotSuccessful);

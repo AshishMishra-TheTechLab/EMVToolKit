@@ -125,6 +125,18 @@ namespace TLV_Parser
 			return HexUtil.Hex(TripleDes(mk, HexUtil.Bytes("000000000000" + atc)).Concat(TripleDes(mk, HexUtil.Bytes("000000000000" + inv))).ToArray());
 		}
 
+		// ── Issuer script MAC input (EMV Book 2 §9.2.1, VIS, M/Chip) ────────
+		// EMV: command header (CLA INS P1 P2 Lc) || ATC || ARQC || command data.
+		// Legacy: ATC || ARQC || header || data, the order this tool used before
+		// 2026-10-26, kept for a card that was personalised to expect it.
+		public enum ScriptMacOrder { Emv, Legacy }
+
+		public static string ScriptMacInput(string header, string atc, string arqc, string data, ScriptMacOrder order) =>
+			order == ScriptMacOrder.Legacy ? atc + arqc + header + data : header + atc + arqc + data;
+
+		public static string ScriptMacOrderText(ScriptMacOrder order) =>
+			order == ScriptMacOrder.Legacy ? "ATC || ARQC || header || data (legacy)" : "header || ATC || ARQC || data (EMV)";
+
 		// ── MAC (ISO/IEC 9797-1 algorithm 3, EMV Book 2 A1.2.1) ──────────
 		// DES-CBC with the left key half over every block, the last block
 		// then decrypted with the right half and encrypted with the left.

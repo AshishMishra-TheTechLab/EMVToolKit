@@ -124,3 +124,23 @@ public class ProgressMarkingTests
 		Assert.Equal("CPACE", cat.FindByAid("A0000008440101")!.Name);
 	}
 }
+
+// The progress window names the reader the card is expected in, then the one
+// it is read in, and the insert / tap prompt says which reader.
+public class ProgressReaderTests
+{
+	[Fact]
+	public void The_reader_is_shown_while_waiting_and_while_reading_and_is_not_a_step()
+	{
+		using var p = new TransactionProgressForm("Reading the card");
+		p.SetReader("HID Global OMNIKEY 5422 Smartcard Reader 0", waiting: true);
+		Assert.Equal("Waiting for the card on: HID Global OMNIKEY 5422 Smartcard Reader 0", p.ReaderText);
+		p.Step("PASS Contact");
+		p.Step("READER HID Global OMNIKEY 5422 Smartcard Reader 0");
+		Assert.Equal("Reader: HID Global OMNIKEY 5422 Smartcard Reader 0", p.ReaderText);
+		p.Step("READER WAIT HID Global OMNIKEY 5422CL Smartcard Reader 0");
+		Assert.Equal("Waiting for the card on: HID Global OMNIKEY 5422CL Smartcard Reader 0", p.ReaderText);
+		Assert.DoesNotContain(p.StepTexts, t => t.Contains("READER"));   // announcements, not steps
+		Assert.Equal(1, p.PassCount);
+	}
+}

@@ -17,7 +17,9 @@ namespace TLV_Parser
 		public string Csu = "08800000";          // "issuer approves" for ARPC method 2 (as MI Tool sends it)
 		public int MacBytes = 8;
 		public bool Cda = true;                  // request CDA when the AIP allows it and the ICC key was recovered
-		public string OfflinePin = "";           // typed for offline PIN CVM rules; empty = "PIN not entered"
+		public string OfflinePin = "";           // typed for offline PIN CVM rules; empty = asked during the run (AskPin), else "PIN not entered"
+		public bool AskPin = true;
+		public EmvCrypto.ScriptMacOrder ScriptMacOrder = EmvCrypto.ScriptMacOrder.Emv;   // issuer script MAC input order                // ask for the PIN when an offline PIN rule applies and none was typed (false: the operator chose no PIN)
 		public OdaChoice Oda = OdaChoice.Auto;   // which offline data authentication to run; Auto = whatever the AIP offers
 		public int? PreviousAtc;                 // ATC of the previous transaction on this card, to check it advanced
 		public FirstAcChoice FirstAc = FirstAcChoice.TerminalDecision;
@@ -388,15 +390,17 @@ namespace TLV_Parser
 			string name = keys.Script == ScriptChoice.PinUnblock ? "PIN UNBLOCK" : "APPLICATION UNBLOCK";
 			string ins = keys.Script == ScriptChoice.PinUnblock ? "24" : "18";
 			string header = "84" + ins + "0000" + keys.MacBytes.ToString("X2");
-			string mac = EmvCrypto.Mac(skMac, ac1.Atc + ac1.Ac + header, true, keys.MacBytes);
-			r.Trace.Add($"MAC input ATC {ac1.Atc} || ARQC {ac1.Ac} || header {header} → {mac}");
+			string macInput = EmvCrypto.ScriptMacInput(header, ac1.Atc, ac1.Ac, "", keys.ScriptMacOrder);
+			string mac = EmvCrypto.Mac(skMac, macInput, true, keys.MacBytes);
+			r.Trace.Add($"MAC input {EmvCrypto.ScriptMacOrderText(keys.ScriptMacOrder)}: header {header}, ATC {ac1.Atc}, ARQC {ac1.Ac} = {macInput} → {mac}");
 			var (_, swS) = EmvCardReader.Send(card, r, $"SCRIPT {name} (tag {(when == "before final GENERATE AC" ? "71" : "72")})", header + mac);
 			result.ScriptSent = true;
 			result.ScriptAccepted = swS == "9000";
 			if (!result.ScriptAccepted) EmvCardReader.SetTvr(r, 5, when.StartsWith("before") ? EmvCardReader.Tvr5ScriptBefore : EmvCardReader.Tvr5ScriptAfter);
 			result.Summary.Add(swS == "9000"
 				? $"Script {name} ({when}) accepted: the MAC under the IMK-SMI session key is right."
-				: $"Script {name} ({when}) returned {swS} ({EmvCardReader.SwText(swS)}): the card rejected the MAC or the command.");
+				: $"Script {name} ({when}) returned {swS} ({EmvCardReader.SwText(swS)}): the card rejected the MAC or the command."
+				  + (swS is "6982" or "6988" ? $" The MAC was computed over {EmvCrypto.ScriptMacOrderText(keys.ScriptMacOrder)}; if the IMK-SMI is right, run again with the other script MAC order." : ""));
 			r.Stage($"Issuer script ({when})", result.ScriptAccepted ? StageStatus.Pass : StageStatus.Fail,
 				$"{name} {(result.ScriptAccepted ? "accepted (9000)" : $"refused with {swS} ({EmvCardReader.SwText(swS)})")}", $"ISSUER SCRIPT ({when})");
 		}

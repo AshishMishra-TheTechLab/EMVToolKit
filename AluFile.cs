@@ -197,6 +197,18 @@ namespace TLV_Parser
 			if (Data.Length - pos >= 4) yield return (pos, Data.Length - pos);
 		}
 
+		// The applet's version string from the DIR record (73 / DF14, e.g.
+		// "vsdc_6.1.2"); the AID when there is none. Layouts are kept per applet.
+		public string AppletId
+		{
+			get
+			{
+				string? df14 = Ber.Find(Ber.Find(Ber.Find(DirHex, "61") ?? "", "73") ?? "", "DF14");
+				string text = df14 != null ? Sensitive.Ascii(df14).Trim() : "";
+				return text.Length > 0 ? text : Aid;
+			}
+		}
+
 		public string CodeKind => Code.Length <= 16 ? "reference to an application built into the chip (ROM)" : "application code (MEL)";
 	}
 

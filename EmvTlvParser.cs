@@ -594,7 +594,7 @@ namespace TLV_Parser
 			if (kind == TagKind.Pan)
 			{
 				string pan = StripFPadding(value);
-				string state = LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
+				string state = PanState(pan);
 				string formatted = FormatPan(pan);
 				return $"{value}  -->  {formatted} [{state}]";
 			}
@@ -639,9 +639,9 @@ namespace TLV_Parser
 			if (padding.Length > 0) sb.Append($", Padding: {padding}");
 
 			int month = int.Parse(mm);
-			string state = month < 1 || month > 12
-				? "Invalid Expiry"
-				: LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
+			string state = pan.All(c => c == '0') ? PanState(pan)   // all zeros: say so before the zero month
+				: month < 1 || month > 12 ? "Invalid Expiry"
+				: PanState(pan);
 
 			return $"{value}  -->  {sb} [{state}]";
 		}
@@ -1235,6 +1235,12 @@ namespace TLV_Parser
 		// ── PUBLIC: TAG NAME LOOKUP ───────────────────────────────────────
 		// Uses the scheme from the most recent parse (or ForcedSchemeName).
 		public string GetTagName(string tag) => Catalog.ResolveName(tag, Scheme);
+
+		// A PAN of zeros passes the Luhn sum (0 is a multiple of 10) but is no PAN:
+		// it is an unpersonalised value.
+		private string PanState(string pan) =>
+			pan.Length > 0 && pan.All(c => c == '0') ? "Invalid PAN: all zeros (not personalised)"
+			: LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
 
 		// For other views (the ALU Viewer): the value text exactly as the Parser
 		// prints it ("hex  -->  decoded [state]"), with the scheme they chose.

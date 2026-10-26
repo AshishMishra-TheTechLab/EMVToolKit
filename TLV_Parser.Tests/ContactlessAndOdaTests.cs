@@ -188,7 +188,8 @@ public class ContactlessAndOdaTests
 
 		public string? NameHexOverride;   // null: TEST/CARD; "": no 5F20 on the card
 		public bool Lost;                 // the card leaves the field at the first command after the ATR
-		public bool PpseLabel = true; public string PpseLabelText = "Mastercard";   // the label in the PPSE entry (often absent on real cards)
+		public bool PpseLabel = true; public string PpseLabelText = "Mastercard";
+		public string PpseKernel = "";   // 9F2A in the PPSE entry; empty = absent   // the label in the PPSE entry (often absent on real cards)
 		public PayPassCard(string cvmRules = "4203" + "1E03" + "1F03", string? track1Dd = null)
 		{
 			(CaMod, CaPriv) = Key(1024); (IpkMod, IpkPriv) = Key(1024); (IccMod, IccPriv) = Key(896);
@@ -204,7 +205,7 @@ public class ContactlessAndOdaTests
 		public byte[] Transmit(byte[] apdu) { if (Lost) throw new PcscException(0x8010002F); string a = HexUtil.Hex(apdu); Received.Add(a); return HexUtil.Bytes(Answer(a)); }
 		private string Answer(string a)
 		{
-			if (a == SelectApdu(NameHex(EmvCardReader.PpseName))) return T("6F", T("84", NameHex(EmvCardReader.PpseName)) + T("A5", T("BF0C", T("61", T("4F", PpAid) + (PpseLabel ? T("50", NameHex(PpseLabelText)) : "") + T("87", "01"))))) + "9000";
+			if (a == SelectApdu(NameHex(EmvCardReader.PpseName))) return T("6F", T("84", NameHex(EmvCardReader.PpseName)) + T("A5", T("BF0C", T("61", T("4F", PpAid) + (PpseLabel ? T("50", NameHex(PpseLabelText)) : "") + T("87", "01") + (PpseKernel.Length > 0 ? T("9F2A", PpseKernel) : ""))))) + "9000";
 			if (a == SelectApdu(PpAid)) return T("6F", T("84", PpAid) + T("A5", T("50", NameHex("Mastercard")) + T("87", "01") + T("5F2D", NameHex("en")) + T("9F11", "01") + T("9F12", NameHex("Mastercard")) + T("BF0C", T("9F4D", "0B0A")))) + "9000";
 			if (a.StartsWith("80A80000")) { return T("77", T("82", Aip) + T("94", "1001010110020400")) + "9000"; }
 			if (a == "80CA9F4F00") return T("9F4F", "9F02069F27019F1A025F2A029A039C019F36029F5206DF3E01") + "9000";

@@ -19,6 +19,7 @@ namespace TLV_Parser
 		public string ImkAc = "", ImkSmi = "", ImkSmc = "", Cvk = "";
 		public EmvCrypto.AcMethod Method = EmvCrypto.AcMethod.EmvCsk;
 		public string Atc = "0001", Un = "12345678";
+		public EmvCrypto.ScriptMacOrder ScriptMacOrder = EmvCrypto.ScriptMacOrder.Emv;
 		public int? CvcOffset;                 // 0-based position (0 = first digit) of the CVC / iCVV in the track 2 discretionary data; null = search
 		public string Label = "";
 

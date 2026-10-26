@@ -1,4 +1,5 @@
 {
+  "kernel": "03",
   "_note": "Visa (VIS / VSDC / qVSDC) proprietary tags. Entries carried over from the previous built-in dictionary plus VIS internal tags. VERIFY against a Visa perso XML and extend; unlisted proprietary tags show as scheme-specific/unnamed.",
   "aids": ["A0000000031010", "A0000000032010", "A0000000033010", "A0000000038010"],
   "iad": {"prefixes": ["06", "1F"], "lengths": []},

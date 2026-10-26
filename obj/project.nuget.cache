@@ -1,8 +1,10 @@
 {
   "version": 2,
-  "dgSpecHash": "DSYb7+GjRJA=",
+  "dgSpecHash": "w6CXycjC60A=",
   "success": true,
   "projectFilePath": "D:\\Code\\TLV_Parser\\TLV_Parser.csproj",
-  "expectedPackageFiles": [],
+  "expectedPackageFiles": [
+    "C:\\Users\\ashish\\.nuget\\packages\\pdfpig\\0.1.9\\pdfpig.0.1.9.nupkg.sha512"
+  ],
   "logs": []
 }

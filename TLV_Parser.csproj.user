@@ -52,6 +52,9 @@
     <Compile Update="IpkSigningForm.cs">
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Update="PinPromptForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="ScreenHost.cs">
       <SubType>Component</SubType>
     </Compile>

@@ -13,11 +13,11 @@ using System.Reflection;
 
 [assembly: System.Reflection.AssemblyCompanyAttribute("TLV_Parser")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
-[assembly: System.Reflection.AssemblyFileVersionAttribute("1.1.2486.729")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.1.2486.729")]
+[assembly: System.Reflection.AssemblyFileVersionAttribute("1.1.2490.568")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.1.2490.568")]
 [assembly: System.Reflection.AssemblyProductAttribute("EMV Toolkit")]
 [assembly: System.Reflection.AssemblyTitleAttribute("EMV Toolkit")]
-[assembly: System.Reflection.AssemblyVersionAttribute("1.1.2486.729")]
+[assembly: System.Reflection.AssemblyVersionAttribute("1.1.2490.568")]
 [assembly: System.Runtime.Versioning.TargetPlatformAttribute("Windows7.0")]
 [assembly: System.Runtime.Versioning.SupportedOSPlatformAttribute("Windows7.0")]
 

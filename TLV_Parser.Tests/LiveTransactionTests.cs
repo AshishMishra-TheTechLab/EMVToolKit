@@ -93,7 +93,7 @@ public class LiveTransactionTests
 			if (a.StartsWith("8424") || a.StartsWith("8418"))
 			{
 				string header = a.Substring(0, 10), mac = a.Substring(10);
-				string expect = EmvCrypto.Mac(EmvCrypto.SessionKeyForScript(_udkSmi, LastArqc), Atc.ToString("X4") + LastArqc + header, true, 8);
+				string expect = EmvCrypto.Mac(EmvCrypto.SessionKeyForScript(_udkSmi, LastArqc), header + Atc.ToString("X4") + LastArqc, true, 8);
 				ScriptOk = expect == mac;
 				return ScriptOk ? "9000" : "6982";
 			}

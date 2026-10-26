@@ -8,6 +8,8 @@ namespace TLV_Parser
 	// test cases can be switched on with the stripe data typed in.
 	public sealed class TransactionPlan
 	{
+		public bool LegacyScriptMac;              // issuer script MAC over ATC || ARQC || header (the tool's pre-2026-10-26 order)
+		public bool OfflinePinOffered;            // the box showed the PIN line (the CVM list wants an offline PIN)
 		public bool Oda = true, OfflinePin = true, Transaction = true, IssuerAuthentication = true, SecondGenerateAc = true, Script = true, Magstripe;
 		public string Pin = "";                  // PIN typed in the selection box (empty: keep the one on the tab)
 		public ScriptChoice? ScriptOverride;     // the script the card's state calls for, when none was chosen on the tab
@@ -22,8 +24,10 @@ namespace TLV_Parser
 		{
 			if (!Oda) keys.Oda = OdaChoice.None;
 			keys.OfflinePin = OfflinePin ? (Pin.Length > 0 ? Pin : keys.OfflinePin) : "";
+			keys.AskPin = OfflinePin || !OfflinePinOffered;   // unticked on purpose: no PIN; not offered: ask if the card wants one after all
 			keys.IssuerAuthentication = IssuerAuthentication;
 			keys.SecondGenerateAc = SecondGenerateAc;
+			keys.ScriptMacOrder = LegacyScriptMac ? EmvCrypto.ScriptMacOrder.Legacy : EmvCrypto.ScriptMacOrder.Emv;
 			if (!Script) keys.Script = ScriptChoice.None;
 			else if (keys.Script == ScriptChoice.None && ScriptOverride is { } so) keys.Script = so;
 			if (Cvk.Length > 0) keys.Cvk = Cvk;
@@ -78,7 +82,7 @@ namespace TLV_Parser
 	public sealed class TransactionPlanForm : Form
 	{
 		public TransactionPlan Plan { get; } = new();
-		private readonly CheckBox _oda, _pin, _firstAc, _issuerAuth, _secondAc, _script, _mag;
+		private readonly CheckBox _oda, _pin, _firstAc, _issuerAuth, _secondAc, _script, _mag, _legacyMac;
 		private readonly TextBox _pinBox, _track1, _track2, _offset1, _offset2;
 		private readonly Control _magBlock;
 		private readonly bool _scriptChosen, _pinAsked, _scriptOffered;
@@ -134,9 +138,12 @@ namespace TLV_Parser
 			_scriptOffered = scriptNeeded || _scriptChosen;
 			_script.Visible = _scriptOffered;
 			if (scriptNeeded && !_scriptChosen) Plan.ScriptOverride = facts.NeededScript;
+			_legacyMac = Tick("Script MAC in the legacy order (ATC, ARQC, header) instead of the EMV order (header, ATC, ARQC)", keys.ScriptMacOrder == EmvCrypto.ScriptMacOrder.Legacy, true);
+			_legacyMac.Margin = new Padding(26, 0, 0, 6);
+			_legacyMac.Visible = _scriptOffered;
 
 			_mag = Tick("Magnetic stripe test cases (compare the stripe with the chip)", false, true);
-			foreach (var c in new Control[] { _oda, _pin, pinRow, _firstAc, _issuerAuth, _secondAc, _script, _mag }) stack.Controls.Add(c);
+			foreach (var c in new Control[] { _oda, _pin, pinRow, _firstAc, _issuerAuth, _secondAc, _script, _legacyMac, _mag }) stack.Controls.Add(c);
 
 			// Offline cryptography tests: when any is ticked, the run is these tests, each with its own verdict.
 			var cryptoCaption = UiKit.SectionCaption("Offline cryptography tests");
@@ -271,7 +278,7 @@ namespace TLV_Parser
 		{
 			_firstAc.Checked = p.Transaction && _firstAc.Enabled;
 			_oda.Checked = p.Oda && _oda.Enabled; _pin.Checked = p.OfflinePin && _pinAsked; _pinBox.Text = p.Pin.Length > 0 ? p.Pin : _pinBox.Text;
-			_issuerAuth.Checked = p.IssuerAuthentication; _secondAc.Checked = p.SecondGenerateAc; _script.Checked = p.Script && _scriptOffered;
+			_issuerAuth.Checked = p.IssuerAuthentication; _secondAc.Checked = p.SecondGenerateAc; _script.Checked = p.Script && _scriptOffered; _legacyMac.Checked = p.LegacyScriptMac;
 			_mag.Checked = p.Magstripe; _track1.Text = p.Track1; _track2.Text = p.Track2; _offset1.Text = p.Track1Offset?.ToString() ?? ""; _offset2.Text = p.Track2Offset?.ToString() ?? "";
 			foreach (var b in _testBoxes.Concat(_cvvBoxes)) b.Checked = p.OfflineTests.Contains((string)b.Tag!);
 			if (p.Cvk.Length > 0) _cvk.Text = p.Cvk;
@@ -295,6 +302,7 @@ namespace TLV_Parser
 			Plan.Transaction = _firstAc.Checked;
 			Plan.Oda = _oda.Checked; Plan.OfflinePin = _pinAsked && _pin.Checked; Plan.Pin = new string(_pinBox.Text.Where(char.IsDigit).ToArray());
 			Plan.IssuerAuthentication = _issuerAuth.Checked; Plan.SecondGenerateAc = _secondAc.Checked; Plan.Script = _scriptOffered && _script.Checked;
+			Plan.LegacyScriptMac = _legacyMac.Checked;
 			Plan.Magstripe = _mag.Checked; Plan.Track1 = _track1.Text.Trim(); Plan.Track2 = _track2.Text.Trim();
 			Plan.OfflineTests = _testBoxes.Concat(_cvvBoxes).Where(b => b.Checked).Select(b => (string)b.Tag!).ToList();
 			bool cvv = _cvvBoxes.Any(b => b.Checked && CvvTests.NeedsCvk((string)b.Tag!));
@@ -306,7 +314,9 @@ namespace TLV_Parser
 			Plan.Cvv2 = CvvTicked("CVV2") ? new string(_cvv2.Text.Where(char.IsDigit).ToArray()) : "";
 			Plan.Track1Offset = Offset(_offset1.Text); Plan.Track2Offset = Offset(_offset2.Text);
 			Problem = "";
-			if (Plan.OfflinePin && Plan.Pin.Length is < 4 or > 12) Problem = "Type the offline PIN (4 to 12 digits), or untick cardholder verification.";
+			// An empty PIN is asked for when the card needs it during the transaction.
+			if (Plan.OfflinePin && Plan.Pin.Length > 0 && Plan.Pin.Length is < 4 or > 12) Problem = "The offline PIN is 4 to 12 digits; leave it empty to be asked during the transaction, or untick cardholder verification.";
+			Plan.OfflinePinOffered = _pinAsked;
 			if (cvv && Plan.Cvk.Length != 32) Problem = "Type the CVK (32 hex characters) for the CVV / CVC tests, or add it to the issuer key profile.";
 			if (cvv && _chipOffset.Text.Trim().Length > 0 && Plan.ChipCvvOffset == null) Problem = "The iCVV offset must be 0 or more (0 = first digit of the discretionary data).";
 			if (CvvTicked("CVV-MAG") && Plan.Track2.Length == 0) Problem = "Type track 2 as read from the magnetic stripe for the magstripe CVV test.";

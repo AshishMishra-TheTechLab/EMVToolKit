@@ -301,6 +301,7 @@ namespace TLV_Parser
 			if (_busy) return null;
 			SetBusy(true);
 			var progress = new TransactionProgressForm(title);
+			progress.SetReader(reader ?? "", waiting: true);
 			progress.Show(FindForm());
 			Action<string> onSection = s => { try { if (!progress.Detached) BeginInvoke(() => { if (!progress.Detached) progress.Step(s); }); } catch { } };
 			_onTrace = s => { try { if (!progress.Detached) BeginInvoke(() => { if (!progress.Detached) progress.Line(s); }); } catch { } };
@@ -380,6 +381,7 @@ namespace TLV_Parser
 		private static RunOutcome Pass(ICardTransport card, ReadInterface iface, Func<ICardTransport, ReadInterface, Action<string>?, RunOutcome> work, Action<string> onSection, bool announce = true, bool close = true)
 		{
 			if (announce) onSection($"PASS {InterfacePasses.Label(iface)}");
+			onSection($"READER {card.Name}");
 			RunOutcome o;
 			try { using (card) o = work(card, iface, onSection); }
 			catch (Exception ex) { o = new RunOutcome { Error = ex }; }
@@ -400,6 +402,7 @@ namespace TLV_Parser
 		private static ICardTransport? WaitForCard(List<string> readers, ReadInterface current, Action<string> onSection, bool again = false)
 		{
 			string ask = current == ReadInterface.Contact ? "TAP THE CARD ON THE CONTACTLESS READER" : "INSERT THE CARD IN THE CHIP READER";
+			onSection($"READER WAIT {string.Join(" or ", readers)}");
 			onSection(again ? (current == ReadInterface.Contact ? "TAP THE CARD AGAIN AND HOLD IT STILL" : "INSERT THE CARD AGAIN AND LEAVE IT IN") : ask);
 			var until = DateTime.UtcNow.AddSeconds(60);
 			while (DateTime.UtcNow < until)
@@ -545,6 +548,27 @@ namespace TLV_Parser
 
 		// The transaction (or ODA alone), then on the same card the offline and
 		// CVV tests ticked in the selection box, each with its own verdict.
+		// Tests and the harness answer the PIN question without a dialog.
+		public Func<bool, string?, string?>? PinPromptOverride { get; set; }
+
+		// Called from the run's thread when the CVM list selects an offline PIN and
+		// none was typed: the PIN dialog on the UI thread. The PIN is kept for the
+		// other interface's pass so it is asked once per run.
+		private string? AskForPin(bool enciphered, string? tries, LiveTransactionOptions keys)
+		{
+			string? pin = null;
+			if (PinPromptOverride != null) pin = PinPromptOverride(enciphered, tries);
+			else if (ConnectOverride != null) return null;   // scripted runs never block on a dialog
+			else
+				Invoke(() =>
+				{
+					using var f = new PinPromptForm(PinPromptForm.Message(enciphered, tries));
+					if (f.ShowDialog(FindForm()) == DialogResult.OK) pin = f.Pin;
+				});
+			if (!string.IsNullOrEmpty(pin)) keys.OfflinePin = pin;
+			return pin;
+		}
+
 		private RunOutcome? RunTransactionWith(string? reader, LiveTransactionOptions keys, bool transaction = true, IReadOnlyList<string>? tests = null)
 		{
 			_lastKeys = keys;
@@ -555,6 +579,7 @@ namespace TLV_Parser
 			{
 				var oc = new RunOutcome();
 				var opt = baseOpt.With(iface); opt.OnSection = onSection; opt.OnTrace = onSection == null ? null : _onTrace;
+				if (keys.AskPin) opt.AskPin = (enciphered, tries) => AskForPin(enciphered, tries, keys);
 				try
 				{
 					oc.Txn = transaction ? LiveTransaction.Run(card, opt, keys, catalog) : LiveTransaction.RunOda(card, opt, catalog);
