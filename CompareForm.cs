@@ -166,8 +166,8 @@ namespace TLV_Parser
 
 			// Flash ON — bright blue
 			rtb.Select(start, length);
-			rtb.SelectionBackColor = Color.FromArgb(100, 170, 255);
-			rtb.SelectionColor = Color.FromArgb(10, 30, 80);
+			rtb.SelectionBackColor = Theme.P.Accent;
+			rtb.SelectionColor = Theme.IsDark ? Theme.P.Canvas : Color.White;
 			rtb.Select(start + length, 0);
 
 			await Task.Delay(700);
@@ -232,9 +232,7 @@ namespace TLV_Parser
 				? "Files are identical — no differences found."
 				: $"Summary:   {changed} modified     {added} added     {removed} removed";
 
-			lblSummary.ForeColor = total == 0
-				? Color.FromArgb(34, 163, 105)
-				: Color.FromArgb(60, 75, 100);
+			lblSummary.ForeColor = total == 0 ? Theme.Fg(Theme.Status.Pass) : Theme.P.Ink;
 
 			txtLeft.ResumeLayout();
 			txtRight.ResumeLayout();
@@ -249,7 +247,7 @@ namespace TLV_Parser
 			txtRight.Tag = null;
 			_lastDiff = new List<DiffEntry>();
 			lblSummary.Text = "No comparison run yet.";
-			lblSummary.ForeColor = Color.FromArgb(120, 130, 148);
+			lblSummary.ForeColor = Theme.P.InkMuted;
 		}
 
 		// ── DIFF MODEL ───────────────────────────────────────────────────
@@ -380,9 +378,27 @@ namespace TLV_Parser
 		private void ResetHighlights(RichTextBox rtb)
 		{
 			rtb.Select(0, rtb.TextLength);
-			rtb.SelectionBackColor = rtb.BackColor;
-			rtb.SelectionColor = Color.FromArgb(30, 35, 45);
+			rtb.SelectionBackColor = Theme.P.SurfaceSunken;
+			rtb.SelectionColor = Theme.P.Ink;
 			rtb.Select(0, 0);
+		}
+
+		// Re-applies the plain and diff colours in the current palette, keeping the caret.
+		private void RecolorPane(RichTextBox rtb, DiffSide side)
+		{
+			int caret = rtb.SelectionStart;
+			rtb.SuspendLayout();
+			ResetHighlights(rtb);
+			if (_lastDiff.Count > 0) ApplyDiffHighlights(rtb, _lastDiff, side);
+			rtb.Select(Math.Min(caret, rtb.TextLength), 0);
+			rtb.ResumeLayout();
+		}
+
+		private void RecolorPanes()
+		{
+			if (txtLeft == null || txtRight == null) return;
+			RecolorPane(txtLeft, DiffSide.Left);
+			RecolorPane(txtRight, DiffSide.Right);
 		}
 	}
 }

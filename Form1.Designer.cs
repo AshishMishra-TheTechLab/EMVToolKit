@@ -199,7 +199,7 @@ namespace TLV_Parser
 		// Screen name and description on the left, shell actions on the right.
 		private Panel BuildHeader()
 		{
-			var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Canvas, Padding = new Padding(Theme.S.Xs, Theme.S.Md, 0, Theme.S.Sm) };
+			var header = new Panel { Dock = DockStyle.Top, Height = 74, BackColor = Canvas, Padding = new Padding(Theme.S.Xs, Theme.S.Md, 0, Theme.S.Sm) };
 			UiKit.Themed(header, c => c.BackColor = Theme.P.Canvas);
 
 			var text = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
@@ -207,7 +207,7 @@ namespace TLV_Parser
 			{
 				Dock = DockStyle.Top,
 				AutoSize = false,
-				Height = 26,
+				Height = 36,
 				Font = UiFonts.Display,
 				ForeColor = TextPrimary,
 				TextAlign = ContentAlignment.MiddleLeft
@@ -524,7 +524,9 @@ namespace TLV_Parser
 				ScrollBars = RichTextBoxScrollBars.Both,
 				Margin = new Padding(0)
 			};
-			UiKit.Themed(txtOutput, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });
+			// Setting ForeColor on a RichTextBox recolours every character, wiping the
+			// syntax colours; the output is redrawn with the new palette instead.
+			UiKit.Themed(txtOutput, c => { c.BackColor = Theme.P.SurfaceSunken; RecolorOutput(); });
 
 			// Both fill the same cell; the empty state sits on top until the
 			// first parse puts text in the box.

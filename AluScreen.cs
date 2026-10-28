@@ -40,9 +40,12 @@ namespace TLV_Parser
 			_summary = new Label { Dock = DockStyle.Top, Height = 40, ForeColor = UiKit.TextSecondary, Text = "Open a MULTOS ALU file, or drop one here. The PAN is masked; keys show only their KCV.", AutoEllipsis = true };
 			_tree = new TreeView { Dock = DockStyle.Fill, HideSelection = false, Font = UiFonts.Body, BorderStyle = BorderStyle.None, FullRowSelect = true };
 			_output = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, WordWrap = false, Font = UiFonts.Mono, BorderStyle = BorderStyle.None, DetectUrls = false };
-			UiKit.Themed(_output, c => { c.BackColor = Theme.P.Surface; c.ForeColor = Theme.P.Ink; });
+			// No ForeColor: on a RichTextBox it recolours every character; the view is redrawn instead.
+			UiKit.Themed(_output, c => { c.BackColor = Theme.P.Surface; if (_tree?.SelectedNode is { } n) Show(n); });
+			UiKit.ThemedTree(_tree);
 			_tree.AfterSelect += (s, e) => Show(e.Node);
 			var split = new SplitContainer { Dock = DockStyle.Fill, BackColor = UiKit.Canvas };
+			UiKit.ThemedSplit(split);
 			// Tree 32 %, decoded data 68 %, once the screen has its size.
 			bool placed = false;
 			split.SizeChanged += (s, e) => { if (!placed && split.Width > 400) { split.SplitterDistance = (int)(split.Width * 0.32); placed = true; } };

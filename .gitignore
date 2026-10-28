@@ -1,0 +1,21 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+bin-verify/
+verify_bin/
+TestResults/
+
+# Visual Studio per-user state
+.vs/
+*.user
+*.suo
+*.userprefs
+
+# NuGet
+*.nupkg
+packages/
+
+# Editor and OS clutter
+.vscode/
+Thumbs.db
+Desktop.ini

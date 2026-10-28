@@ -1,19 +1,19 @@
 # EMV TLV Parser — Test Catalogue
 
-Every test case the application runs, as of 2026-10-12. Generated from the source (PvtChecks.cs, LiveTransaction.cs, OfflineTests.cs, CvvTests.cs, CertificationEngine.cs).
+Every test case the application runs, as of 2026-10-26. Generated from the source (PvtChecks.cs, LiveTransaction.cs, OfflineTests.cs, CvvTests.cs, CertificationEngine.cs).
 
 ## Summary
 
 | # | Area | Where it runs | Test cases |
 |---|---|---|---|
-| 1 | Validation checks | Card Reader: Read Card and Run Transaction | 133 |
+| 1 | Validation checks | Card Reader: Read Card and Run Transaction | 134 |
 | 2 | Transaction stages | Card Reader: Run Transaction (contact and contactless) | 22 |
 | 3 | Offline cryptography tests | Card Reader: Run Transaction > selection box | 5 |
 | 4 | CVV / PVV tests | Card Reader: Run Transaction > selection box | 5 |
 | 5 | Certification checks | Certification screen (perso file) | 17 |
-| | **Total** | | **182** |
+| | **Total** | | **183** |
 
-## 1. Validation checks (133)
+## 1. Validation checks (134)
 
 Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Checks the plan does not cover are left out of the report.
 
@@ -29,7 +29,7 @@ Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Ch
 | Rules | 28 |
 | Application FCI | 12 |
 | PSE vs application | 4 |
-| Scheme | 8 |
+| Scheme | 9 |
 | MagStripe | 15 |
 | ICC vs magstripe | 6 |
 
@@ -194,11 +194,11 @@ Run on every card read and transaction. Verdict per check: PASS / FAIL / N/A. Ch
 | 103 | SCH 001 | The application belongs to a defined scheme |
 | 104 | SCH 010 | Data elements the scheme requires on the current interface are present |
 | 105 | SCH 015 | Data elements the scheme recommends on the current interface are present |
-| 106 | SCH 020 | The issuer application data (9F10) has the the scheme layout |
+| 106 | SCH 020 | The issuer application data (9F10) has the scheme layout |
 | 107 | SCH 030 | Mastercard contactless: the AIP announces EMV mode (byte 2 bit 8) |
 | 108 | SCH 040 | Visa contactless: the card completes in the GPO (qVSDC) |
 | 109 | SCH 050 | The application carries a label (50) for the terminal to display |
-| – | SCH 060 | The PPSE announces the scheme's contactless kernel (9F2A) |
+| 109a | SCH 060 | The PPSE entry of the selected application announces the scheme's contactless kernel (9F2A); a domestic kernel ID is an observation |
 
 ### MagStripe
 

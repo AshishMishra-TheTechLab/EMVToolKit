@@ -71,8 +71,7 @@ namespace TLV_Parser
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			splitMain.Panel1.BackColor = Canvas;
-			splitMain.Panel2.BackColor = Canvas;
+			UiKit.ThemedSplit(splitMain);
 			splitMain.Panel1.Padding = new Padding(0, 0, Theme.S.Xs, 0);
 			splitMain.Panel2.Padding = new Padding(Theme.S.Xs, 0, 0, 0);
 			UiKit.Themed(splitMain, c =>
@@ -85,6 +84,9 @@ namespace TLV_Parser
 				out txtLeft, out btnBrowseLeft, BtnBrowseLeft_Click));
 			splitMain.Panel2.Controls.Add(BuildEditorPane("Target / compare",
 				out txtRight, out btnBrowseRight, BtnBrowseRight_Click));
+
+			// After both editors exist: their text and diff colours follow the theme.
+			UiKit.Themed(this, _ => RecolorPanes());
 
 			// Pair the syncing
 			txtLeft.Peer = txtRight;
@@ -162,7 +164,8 @@ namespace TLV_Parser
 				ForeColor = Theme.P.Ink
 			};
 			var editor = rtb;
-			UiKit.Themed(rtb, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });
+			// No ForeColor here: on a RichTextBox it recolours every character and drops the diff colours.
+			UiKit.Themed(rtb, c => c.BackColor = Theme.P.SurfaceSunken);
 			body.Controls.Add(UiKit.Sunken(rtb));
 
 			browseBtn.Click += (s, e) =>

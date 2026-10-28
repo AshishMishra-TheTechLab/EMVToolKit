@@ -74,8 +74,7 @@ namespace TLV_Parser
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			split.Panel1.BackColor = UiKit.Canvas;
-			split.Panel2.BackColor = UiKit.Canvas;
+			UiKit.ThemedSplit(split);
 			split.Panel1.Padding = new Padding(0, 0, 4, 0);
 			split.Panel2.Padding = new Padding(4, 0, 0, 0);
 			split.Panel1.Controls.Add(BuildFormCard());

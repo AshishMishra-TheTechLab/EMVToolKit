@@ -16,13 +16,25 @@ public class ScriptMacOrderTests
 	}
 
 	[Fact]
-	public void A_card_expecting_one_order_rejects_a_script_MACed_in_the_other()
+	public void The_simulator_passes_when_host_and_card_use_the_same_order()
 	{
 		var img = SimCard();
 		var keys = new TestKeys { ImkAc = Imk, ImkSmi = Imk, ImkSmc = Imk, Method = EmvCrypto.AcMethod.EmvCsk };
-		Assert.All(TransactionSimulator.Run(img, keys), r => Assert.True(r.Status == CheckStatus.Pass, $"{r.Id}: {r.Summary}"));   // host and card agree (EMV)
+		Assert.All(TransactionSimulator.Run(img, keys), r => Assert.True(r.Status == CheckStatus.Pass, $"{r.Id}: {r.Summary}"));
 		var legacy = new TestKeys { ImkAc = Imk, ImkSmi = Imk, ImkSmc = Imk, Method = EmvCrypto.AcMethod.EmvCsk, ScriptMacOrder = EmvCrypto.ScriptMacOrder.Legacy };
-		Assert.All(TransactionSimulator.Run(img, legacy), r => Assert.True(r.Status == CheckStatus.Pass, $"{r.Id}: {r.Summary}"));   // both legacy
+		Assert.All(TransactionSimulator.Run(img, legacy), r => Assert.True(r.Status == CheckStatus.Pass, $"{r.Id}: {r.Summary}"));
+	}
+
+	[Fact]
+	public void A_card_expecting_the_EMV_order_rejects_a_script_MACed_in_the_legacy_order()
+	{
+		var emv = LiveTransactionTestsAccess.RunScript(EmvCrypto.ScriptMacOrder.Emv);
+		Assert.True(emv.ScriptSent && emv.ScriptAccepted, string.Join("\n", emv.Summary));
+
+		var legacy = LiveTransactionTestsAccess.RunScript(EmvCrypto.ScriptMacOrder.Legacy);
+		Assert.True(legacy.ScriptSent);
+		Assert.False(legacy.ScriptAccepted);                                     // 6982: security status not satisfied
+		Assert.Contains(legacy.Summary, s => s.Contains("other order", StringComparison.OrdinalIgnoreCase) || s.Contains("legacy", StringComparison.OrdinalIgnoreCase));
 	}
 
 	[Fact]

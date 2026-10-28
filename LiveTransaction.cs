@@ -18,8 +18,8 @@ namespace TLV_Parser
 		public int MacBytes = 8;
 		public bool Cda = true;                  // request CDA when the AIP allows it and the ICC key was recovered
 		public string OfflinePin = "";           // typed for offline PIN CVM rules; empty = asked during the run (AskPin), else "PIN not entered"
-		public bool AskPin = true;
-		public EmvCrypto.ScriptMacOrder ScriptMacOrder = EmvCrypto.ScriptMacOrder.Emv;   // issuer script MAC input order                // ask for the PIN when an offline PIN rule applies and none was typed (false: the operator chose no PIN)
+		public bool AskPin = true;               // ask for the PIN when an offline PIN rule applies and none was typed (false: the operator chose no PIN)
+		public EmvCrypto.ScriptMacOrder ScriptMacOrder = EmvCrypto.ScriptMacOrder.Emv;   // issuer script MAC input order
 		public OdaChoice Oda = OdaChoice.Auto;   // which offline data authentication to run; Auto = whatever the AIP offers
 		public int? PreviousAtc;                 // ATC of the previous transaction on this card, to check it advanced
 		public FirstAcChoice FirstAc = FirstAcChoice.TerminalDecision;

@@ -255,8 +255,10 @@ namespace TLV_Parser
 					default:   // 01, 03 plaintext offline PIN; 04, 05 enciphered offline PIN (+ signature)
 						bool enciphered = method is 0x04 or 0x05;
 						// No PIN typed in the selection box: ask the operator now.
+						bool prompted = false;
 						if (string.IsNullOrEmpty(offlinePin) && opt.AskPin != null)
 						{
+							prompted = true;
 							r.Trace.Add($"  Offline {(enciphered ? "enciphered" : "plaintext")} PIN required: asking the operator");
 							offlinePin = opt.AskPin(enciphered, r.Data.TryGetValue("9F17", out var tries) ? tries : null) ?? "";
 							r.Trace.Add(offlinePin.Length > 0 ? "  PIN entered by the operator (not shown)" : "  Operator skipped the PIN");
@@ -287,6 +289,7 @@ namespace TLV_Parser
 						if (ptcSw == "9000") { ptcAfter = Ber.Find(ptcResp, "9F17") ?? ptcResp; r.Data["9F17"] = ptcAfter; }
 						if (sw == "9000")
 						{
+							if (prompted) opt.PinAccepted?.Invoke(offlinePin);
 							o.PinVerified = true; o.Results = $"{code:X2}{cond:X2}02"; o.Status = StageStatus.Pass;
 							o.Summary = $"Offline {(enciphered ? "enciphered" : "plaintext")} PIN verified (9000); PIN try counter {ptcBefore} → {ptcAfter}";
 						}

@@ -582,7 +582,7 @@ namespace TLV_Parser
 			r.Evidence.Add($"UDK-ENC kcv {EmvCrypto.Kcv(cardEnc)} vs derived {EmvCrypto.Kcv(issEnc)} {(encOk ? "OK" : "MISMATCH")}");
 
 			// Reference script: PIN UNBLOCK (84 24 00 00) after an ARQC, session
-			// keys diversified with that ARQC, MAC over ATC || ARQC || command header.
+			// keys diversified with that ARQC, MAC in the order TestKeys.ScriptMacOrder names.
 			string arqc = "1234123412341234";
 			string skMac = EmvCrypto.SessionKeyForScript(issMac, arqc);
 			string header = "84240000" + "08";

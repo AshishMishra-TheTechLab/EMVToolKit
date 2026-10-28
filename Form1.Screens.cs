@@ -11,6 +11,7 @@ namespace TLV_Parser
 		private GlossaryScreen? glossaryCtrl;
 		private StatusWordsScreen? swCtrl;
 		private AluScreen? aluCtrl;
+		private ProfileCompareScreen? profileCtrl;
 
 		// Screens added after the original seven: the settings the user maintains
 		// (schemes, issuer keys, CA keys) and the glossary.
@@ -25,6 +26,8 @@ namespace TLV_Parser
 			}
 			aluCtrl = new AluScreen();
 			RegisterScreen(Page(aluCtrl, "ALU Viewer"), "Data", "ALU Viewer", "Open a MULTOS ALU file and see its records, FCI and directory entry as a tree. PAN, track data and names are masked; keys show only their KCV.", Keys.Control | Keys.Shift | Keys.A, Glyph.Alu);
+			profileCtrl = new ProfileCompareScreen();
+			RegisterScreen(Page(profileCtrl, "Profile Compare"), "Data", "Profile Compare", "Compare XEMV / TLV data or an ALU with a card profile: a Visa VPA Technical Report or a scheme profile specification (PDF). PAN and track data are masked.", Keys.Control | Keys.Shift | Keys.P, Glyph.Profile);
 			schemesCtrl = new SchemesScreen();
 			keysCtrl = new IssuerKeysScreen();
 			caKeysCtrl = new CaKeysScreen();

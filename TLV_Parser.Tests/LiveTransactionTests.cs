@@ -113,6 +113,14 @@ public class LiveTransactionTests
 	private static LiveTransactionOptions Keys(ScriptChoice script = ScriptChoice.None, ArpcChoice arpc = ArpcChoice.Auto)
 		=> new() { ImkAc = Imk, ImkSmi = ImkSmi, ImkSmc = Imk, Script = script, Arpc = arpc };
 
+	// CryptoCard checks the script MAC in the EMV order only.
+	internal static LiveTransactionResult RunScript(EmvCrypto.ScriptMacOrder order)
+	{
+		var keys = Keys(ScriptChoice.PinUnblock);
+		keys.ScriptMacOrder = order;
+		return LiveTransaction.Run(new CryptoCard(), new ReadOptions { Un = "0A0B0C0D" }, keys);
+	}
+
 	[Fact]
 	public void CVN18_card_with_EXTERNAL_AUTHENTICATE_completes_ARQC_ARPC_TC()
 	{
@@ -210,7 +218,9 @@ public class LiveTransactionTests
 				Assert.True(txn!.ArqcVerified && txn.TcVerified);
 				var trace = AllControls(form).OfType<RichTextBox>().First(b => b.Text.Contains("TRANSACTION SUMMARY"));
 				Assert.Contains("ARQC verified, second AC TC verified", trace.Text);
-				Assert.StartsWith("TRANSACTION APPROVED", form.VerdictText);
+				// The mock answers the Mastercard AID with Visa data, so Mastercard's own
+				// validation checks fail; only the card's approval is under test here.
+				Assert.Contains("transaction approved", form.VerdictText, StringComparison.OrdinalIgnoreCase);
 			}
 			catch (Exception ex) { failure = ex; }
 		});
@@ -341,4 +351,9 @@ public class MChipTransactionTests
 		Assert.True(t.TcVerified, string.Join("\n", t.Read.Trace));
 		Assert.Contains(t.Read.Trace, l => l.StartsWith("ARPC (M/Chip): 3DES(MK-AC"));
 	}
+}
+
+internal static class LiveTransactionTestsAccess
+{
+	public static LiveTransactionResult RunScript(EmvCrypto.ScriptMacOrder order) => LiveTransactionTests.RunScript(order);
 }

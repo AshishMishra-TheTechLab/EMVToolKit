@@ -188,8 +188,8 @@ public class ContactlessAndOdaTests
 
 		public string? NameHexOverride;   // null: TEST/CARD; "": no 5F20 on the card
 		public bool Lost;                 // the card leaves the field at the first command after the ATR
-		public bool PpseLabel = true; public string PpseLabelText = "Mastercard";
-		public string PpseKernel = "";   // 9F2A in the PPSE entry; empty = absent   // the label in the PPSE entry (often absent on real cards)
+		public bool PpseLabel = true; public string PpseLabelText = "Mastercard";   // the label in the PPSE entry (often absent on real cards)
+		public string PpseKernel = "";   // 9F2A in the PPSE entry; empty = absent
 		public PayPassCard(string cvmRules = "4203" + "1E03" + "1F03", string? track1Dd = null)
 		{
 			(CaMod, CaPriv) = Key(1024); (IpkMod, IpkPriv) = Key(1024); (IccMod, IccPriv) = Key(896);

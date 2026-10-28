@@ -124,8 +124,8 @@ namespace TLV_Parser
 			return "9000";
 		}
 
-		// Issuer script command with secure messaging. MAC over ATC || ARQC || header || data
-		// with SK-SMI diversified by the ARQC; data encrypted with SK-SMC (3DES ECB).
+		// Issuer script command with secure messaging. MAC over header || ATC || ARQC || data
+		// (EMV order; Legacy on request) with SK-SMI diversified by the ARQC; data encrypted with SK-SMC (3DES ECB).
 		public string Script(string cla, string ins, string p1, string p2, string dataHex, int macBytes)
 		{
 			if (LastArqc.Length == 0) return "6985";
@@ -197,7 +197,7 @@ namespace TLV_Parser
 			public string Send(string label, string capdu, Func<string> card)
 			{
 				string r = card();
-				Trace.Add($"> {label,-22} {capdu}");
+				Trace.Add($"> {label,-22} {EmvCardReader.MaskPlaintextPin(capdu)}");
 				Trace.Add($"< {r}");
 				return r;
 			}

@@ -196,7 +196,51 @@ public class TerminalStageTests
 		Assert.Contains(card.Received, a => a.StartsWith("0020008008241234"));   // the PIN given is verified
 		Assert.Equal(StageStatus.Pass, Stage(t, "Cardholder verification").Status);
 		Assert.Contains(t.Read.Trace, l => l.Contains("PIN entered by the operator (not shown)"));
-		Assert.DoesNotContain(t.Read.Trace, l => l.Contains("1234FFFF") && !l.Contains("0020"));   // the PIN is only in the VERIFY command itself
+	}
+
+	[Fact]
+	public void The_PIN_never_reaches_the_trace_the_stage_evidence_or_the_report()
+	{
+		var card = new Card();
+		var opt = Opts(card);
+		opt.AskPin = (_, _) => "1234";
+		var t = LiveTransaction.Run(card, opt, Keys());
+		Assert.Contains(card.Received, a => a.StartsWith("0020008008241234"));   // the card still gets the real PIN
+
+		Assert.Contains(t.Read.Trace, l => l.Contains("002000800824****FFFFFFFFFF"));   // length and padding stay visible
+		Assert.DoesNotContain(t.Read.Trace, l => l.Contains("241234"));
+		Assert.DoesNotContain(t.Read.Stages.SelectMany(s => s.Evidence), l => l.Contains("241234"));
+
+		using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(TransactionReport.Build(t.Read, t, "x", opt, Keys())));
+		using var reader = new StreamReader(zip.GetEntry("word/document.xml")!.Open());
+		Assert.DoesNotContain("241234", reader.ReadToEnd());
+	}
+
+	[Theory]
+	[InlineData("0020008008241234FFFFFFFFFF", "002000800824****FFFFFFFFFF")]
+	[InlineData("00200080082C123456789012FF", "00200080082C************FF")]
+	[InlineData("0020008800801122", "0020008800801122")]                      // enciphered PIN: already protected
+	[InlineData("80CA9F1700", "80CA9F1700")]
+	public void Only_the_digits_of_a_plaintext_VERIFY_are_masked(string apdu, string shown)
+		=> Assert.Equal(shown, EmvCardReader.MaskPlaintextPin(apdu));
+
+	[Fact]
+	public void A_prompted_PIN_is_kept_for_the_next_pass_only_after_the_card_accepts_it()
+	{
+		string? kept = null;
+		var wrong = new Card();
+		var opt = Opts(wrong);
+		opt.AskPin = (_, _) => "9999";
+		opt.PinAccepted = pin => kept = pin;
+		LiveTransaction.Run(wrong, opt, Keys());
+		Assert.Null(kept);                                                       // rejected: asked again on the other interface
+
+		var right = new Card();
+		var opt2 = Opts(right);
+		opt2.AskPin = (_, _) => "1234";
+		opt2.PinAccepted = pin => kept = pin;
+		LiveTransaction.Run(right, opt2, Keys());
+		Assert.Equal("1234", kept);
 	}
 
 	[Fact]

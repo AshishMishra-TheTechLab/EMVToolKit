@@ -15,6 +15,23 @@ namespace TLV_Parser
 		private Color _searchActiveBg => Theme.P.SearchActive;
 
 		private readonly EmvTlvParser _parser = new EmvTlvParser();
+		private List<EmvTlvParser.TlvData>? _lastParsed;   // what the output shows, so it can be redrawn without re-parsing
+
+		// Redraws the parsed output in the current palette, keeping the scroll position and any search highlights.
+		private void RecolorOutput()
+		{
+			if (txtOutput == null || _lastParsed == null || txtOutput.TextLength == 0) return;
+			int caret = txtOutput.SelectionStart;
+			int firstLine = txtOutput.GetLineFromCharIndex(txtOutput.GetCharIndexFromPosition(new Point(1, 1)));
+			_parser.FormatOutputColored(txtOutput, _lastParsed);
+			txtOutput.Select(Math.Min(caret, txtOutput.TextLength), 0);
+			if (firstLine > 0 && firstLine < txtOutput.Lines.Length)
+			{
+				txtOutput.Select(txtOutput.GetFirstCharIndexFromLine(firstLine), 0);
+				txtOutput.ScrollToCaret();
+			}
+			if (_searchMatches.Count > 0 && _searchIndex >= 0) JumpToMatch(_searchIndex);
+		}
 
 		// ── STATUS BAR ───────────────────────────────────────────────────
 		private void SetStatus(Theme.Status state, string text)
@@ -39,6 +56,7 @@ namespace TLV_Parser
 				SetStatus(Theme.Status.Warn, "Parsing…");
 
 				var parsed = _parser.ParseEmvData(txtInput.Text.Trim());
+				_lastParsed = parsed;
 				_parser.FormatOutputColored(txtOutput, parsed);
 
 				ClearSearch();
@@ -133,6 +151,7 @@ namespace TLV_Parser
 		private void BtnClear_Click(object sender, EventArgs e)
 		{
 			txtInput.Clear();
+			_lastParsed = null;
 			txtOutput.Clear();
 			ClearSearch();
 			SetStatus(Theme.Status.Pass, "Ready");
@@ -329,10 +348,10 @@ namespace TLV_Parser
 			{
 				txtOutput.Select(pos, query.Length);
 				txtOutput.SelectionBackColor = _searchHitBg;
-				txtOutput.SelectionColor = Color.FromArgb(30, 35, 45);
+				txtOutput.SelectionColor = Theme.IsDark ? Color.White : Color.FromArgb(30, 35, 45);
 			}
 
-			// Current match — orange + white text
+			// Current match
 			int current = _searchMatches[matchIndex];
 			txtOutput.Select(current, query.Length);
 			txtOutput.SelectionBackColor = _searchActiveBg;
@@ -346,7 +365,7 @@ namespace TLV_Parser
 			txtOutput.ResumeLayout();
 
 			lblSearchStatus.Text = $"Match {matchIndex + 1} of {_searchMatches.Count}";
-			lblSearchStatus.ForeColor = Color.FromArgb(34, 130, 80);
+			lblSearchStatus.ForeColor = Theme.Fg(Theme.Status.Pass);
 		}
 
 		// ── CLEAR SEARCH STATE ────────────────────────────────────────────
@@ -355,21 +374,14 @@ namespace TLV_Parser
 			_searchMatches.Clear();
 			_searchIndex = -1;
 			lblSearchStatus.Text = "";
-			lblSearchStatus.ForeColor = Color.FromArgb(100, 110, 130);
+			lblSearchStatus.ForeColor = Theme.P.InkMuted;
 			RestoreOutputColors();
 		}
 
 		// ── RESTORE ORIGINAL COLORED OUTPUT ──────────────────────────────
 		private void RestoreOutputColors()
 		{
-			if (string.IsNullOrEmpty(txtInput.Text.Trim())) return;
-			try
-			{
-				var parsed = _parser.ParseEmvData(txtInput.Text.Trim());
-				if (parsed.Count > 0)
-					_parser.FormatOutputColored(txtOutput, parsed);
-			}
-			catch { /* silently ignore during restore */ }
+			if (_lastParsed is { Count: > 0 }) _parser.FormatOutputColored(txtOutput, _lastParsed);
 		}
 
 		// ── COUNT ALL NODES RECURSIVELY ───────────────────────────────────

@@ -10,6 +10,7 @@
     { "name": "Discover",   "rid": "A000000152", "catalog": "discover.json" },
     { "name": "Interac",    "rid": "A000000277", "catalog": "interac.json" },
     { "name": "eftpos",     "rid": "A000000384", "catalog": "eftpos.json" },
+    { "name": "JCB",        "rid": "A000000065", "catalog": "jcb.json" },
     { "name": "CPACE",      "rid": "",           "catalog": "cpace.json" }
   ]
 }

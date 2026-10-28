@@ -659,18 +659,25 @@ namespace TLV_Parser
 			string? label = Ber.Find(Ber.Find(r.Fci, "A5") ?? r.Fci, "50") ?? img.First("50");
 			if (label != null) Ok(c, $"Application label present (\"{System.Text.Encoding.ASCII.GetString(HexUtil.Bytes(label))}\")."); else Warn(c, "No application label (50) in the FCI.");
 
-			// The contactless kernel the PPSE entry announces (EMV Book B: 9F2A,
-			// byte 1 bits 6-1 = the short kernel ID) must be the scheme's kernel.
+			// The contactless kernel the PPSE entry announces (EMV Book B §3.3.2: 9F2A
+			// byte 1, b8-b7 = kernel type, b6-b1 = short kernel ID) must be the scheme's kernel.
 			c = C(g, "SCH 060", $"The PPSE announces the {scheme.Name} contactless kernel (9F2A)");
 			string bf0c = Ber.Find(Ber.Find(Ber.Inner6F(r.PpseFciRaw), "A5") ?? "", "BF0C") ?? "";
-			var entry = Ber.All(bf0c, "61").FirstOrDefault(e => (Ber.Find(e, "4F") ?? "").Equals(r.Aid, StringComparison.OrdinalIgnoreCase)) ?? Ber.All(bf0c, "61").FirstOrDefault();
+			// Only the selected application's own entry: on a multi-application card
+			// another entry carries another application's kernel.
+			var entry = Ber.All(bf0c, "61").FirstOrDefault(e => (Ber.Find(e, "4F") ?? "").Equals(r.Aid, StringComparison.OrdinalIgnoreCase));
 			if (scheme.Kernel.Length == 0) Na(c, $"no fixed kernel is defined for {scheme.Name}");
-			else if (r.PpseFciRaw.Length == 0 || entry == null) Na(c, "no PPSE entry on this interface");
+			else if (r.PpseFciRaw.Length == 0) Na(c, "no PPSE on this interface");
+			else if (entry == null) Na(c, $"the PPSE has no entry for the selected application {r.Aid}");
 			else if (Ber.Find(entry, "9F2A") is not { Length: >= 2 } kid) Ok(c, $"No kernel identifier (9F2A) in the PPSE entry: the terminal picks kernel {scheme.Kernel} from the AID, which is allowed.");
 			else
 			{
-				int shortId = Convert.ToInt32(kid.Substring(0, 2), 16) & 0x3F, want = Convert.ToInt32(scheme.Kernel, 16);
-				if (shortId == want) Ok(c, $"Kernel identifier {kid}: kernel {shortId}, as {scheme.Name} requires.");
+				int b1 = Convert.ToInt32(kid.Substring(0, 2), 16);
+				int type = b1 >> 6, shortId = b1 & 0x3F, want = Convert.ToInt32(scheme.Kernel, 16);
+				if (type != 0)
+					// A domestic kernel's short ID is assigned locally, so it cannot be compared with the international kernel IDs.
+					Warn(c, $"Observation: kernel identifier {kid} names a domestic kernel (type {(type == 2 ? "10" : type == 3 ? "11" : "01")}, short ID {shortId}); {scheme.Name} cards normally announce international kernel {want}.");
+				else if (shortId == want) Ok(c, $"Kernel identifier {kid}: kernel {shortId}, as {scheme.Name} requires.");
 				else Bad(c, $"Kernel identifier {kid} names kernel {shortId}; {scheme.Name} cards use kernel {want}.");
 			}
 		}

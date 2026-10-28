@@ -59,8 +59,7 @@ namespace TLV_Parser
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			split.Panel1.BackColor = Canvas;
-			split.Panel2.BackColor = Canvas;
+			UiKit.ThemedSplit(split);
 			split.Panel1.Padding = new Padding(0, 0, 4, 0);
 			split.Panel2.Padding = new Padding(4, 0, 0, 0);
 			split.Panel1.Controls.Add(BuildFormCard());
@@ -181,6 +180,7 @@ namespace TLV_Parser
 				WordWrap = false,
 				ScrollBars = RichTextBoxScrollBars.Both
 			};
+			UiKit.Themed(txtOutput, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });   // single-colour text
 			var wrap = Bordered(txtOutput, 12);
 
 			layout.Controls.Add(caption, 0, 0);

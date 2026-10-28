@@ -17,6 +17,7 @@ namespace TLV_Parser
 		public bool GetData = true;              // GET DATA for ATC, last online ATC, PIN try counter, log format
 		public bool ReadLog = true;              // follow 9F4D: GET DATA 9F4F and the log records
 		public Func<bool, string?, string?>? AskPin;   // (enciphered, PIN try counter) → the PIN, or null to go on without one; asked when an offline PIN rule applies and none was typed
+		public Action<string>? PinAccepted;      // called with a prompted PIN only after the card answered 9000 to VERIFY
 		public bool FullRead;                    // Read Card: also every record of SFI 1-20 outside the AFL and every GET DATA object the scheme defines, for the full XEMV image
 		public Dictionary<string, string> Terminal = new(StringComparer.OrdinalIgnoreCase);   // terminal data that beats the defaults (tag → hex)
 		public Func<string, string, RsaPublicKey?>? CaLookup;   // (RID, CA index) → CA public key, for offline data authentication
@@ -840,7 +841,7 @@ namespace TLV_Parser
 		public static (string Resp, string Sw) Send(ICardTransport card, CardReadResult r, string what, string apduHex)
 		{
 			r.Trace.Add($"> {what}");
-			r.Trace.Add($"  {apduHex}");
+			r.Trace.Add($"  {MaskPlaintextPin(apduHex)}");
 			byte[] resp = card.Transmit(HexUtil.Bytes(apduHex));
 			// T=0 conventions: 61xx → GET RESPONSE, 6Cxx → resend with Le = xx
 			for (int guard = 0; guard < 4 && resp.Length >= 2; guard++)
@@ -861,6 +862,17 @@ namespace TLV_Parser
 			string body = HexUtil.Hex(resp, 0, resp.Length - 2);
 			r.Trace.Add($"< {(body.Length > 0 ? body + " " : "")}{sw}{(sw == "9000" ? "" : "  (" + SwText(sw) + ")")}");
 			return (body, sw);
+		}
+
+		// The trace, progress window and reports must never show a cardholder PIN.
+		// Plaintext VERIFY (P2 80) carries it in clear in the format 2 block; keep the
+		// control and length nibbles and the padding so the block format can still be checked.
+		public static string MaskPlaintextPin(string apduHex)
+		{
+			if (!apduHex.StartsWith("0020008008", StringComparison.OrdinalIgnoreCase) || apduHex.Length < 26) return apduHex;
+			int len = Convert.ToInt32(apduHex.Substring(11, 1), 16);
+			if (len is < 4 or > 12) return apduHex;
+			return apduHex.Substring(0, 12) + new string('*', len) + apduHex.Substring(12 + len);
 		}
 
 		// Which interface the card was read through. A dual-interface card answers

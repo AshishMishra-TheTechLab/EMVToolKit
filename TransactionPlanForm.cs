@@ -154,7 +154,7 @@ namespace TLV_Parser
 			var testRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, BackColor = Color.Transparent, MaximumSize = new Size(590, 0), Margin = new Padding(0, 0, 0, 6) };
 			foreach (var (id, name, description) in OfflineTests.All)
 			{
-				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, Theme.S.Lg, Theme.S.Xs), Font = UiFonts.Body, BackColor = Color.Transparent };
+				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, Theme.S.Lg, Theme.S.Xs), Font = UiFonts.Body, ForeColor = UiKit.TextPrimary, BackColor = Color.Transparent };
 				_tips.SetToolTip(cb, description);
 				_testBoxes.Add(cb);
 				testRow.Controls.Add(cb);
@@ -170,7 +170,7 @@ namespace TLV_Parser
 			var cvvRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, BackColor = Color.Transparent, MaximumSize = new Size(590, 0), Margin = new Padding(0, 0, 0, 4) };
 			foreach (var (id, name, description) in CvvTests.All)
 			{
-				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, Theme.S.Lg, Theme.S.Xs), Font = UiFonts.Body, BackColor = Color.Transparent };
+				var cb = new CheckBox { Text = name, Tag = id, AutoSize = true, Margin = new Padding(0, 0, Theme.S.Lg, Theme.S.Xs), Font = UiFonts.Body, ForeColor = UiKit.TextPrimary, BackColor = Color.Transparent };
 				_tips.SetToolTip(cb, description);
 				_cvvBoxes.Add(cb);
 				cvvRow.Controls.Add(cb);

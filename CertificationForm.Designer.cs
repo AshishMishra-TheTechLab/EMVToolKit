@@ -55,8 +55,7 @@ namespace TLV_Parser
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			split.Panel1.BackColor = UiKit.Canvas;
-			split.Panel2.BackColor = UiKit.Canvas;
+			UiKit.ThemedSplit(split);
 			split.Panel1.Padding = new Padding(0, 0, 4, 0);
 			split.Panel2.Padding = new Padding(4, 0, 0, 0);
 			split.Panel1.Controls.Add(BuildInputCard());
@@ -85,7 +84,7 @@ namespace TLV_Parser
 				"Check prepared card data against the scheme test pack.");
 
 			// Prepared EMV data: multi-line box + Browse
-			txtData = UiKit.Field("Paste the full XEMV / XPSE / PPSE output…", maxLength: int.MaxValue);
+			txtData = UiKit.Field("Paste the full XEMV / XPSE / PPSE output, or browse an ALU…", maxLength: int.MaxValue);
 			txtData.Multiline = true;
 			txtData.WordWrap = true;
 			txtData.ScrollBars = ScrollBars.Vertical;
@@ -115,8 +114,8 @@ namespace TLV_Parser
 			side.Controls.Add(btnBrowseData);
 			dataRow.Controls.Add(dataShell, 0, 0);
 			dataRow.Controls.Add(side, 1, 0);
-			UiKit.AddRow(stack, UiKit.FieldBlock(UiKit.FieldLabel("Prepared EMV data"), dataRow,
-				"Scheme is detected from the AID. The CA key comes from the dictionary by RID and CA index (8F)."));
+			UiKit.AddRow(stack, UiKit.FieldBlock(UiKit.FieldLabel("Prepared EMV data or ALU"), dataRow,
+				"XEMV text or a MULTOS ALU (.alu). Scheme is detected from the AID. The CA key comes from the dictionary by RID and CA index (8F)."));
 
 			// Issuer master keys and CVK, typed, pre-filled with the shared test values.
 			// SMI / SMC default to AC when emptied. The cryptogram method follows the scheme.
@@ -259,7 +258,8 @@ namespace TLV_Parser
 				Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Font = UiFonts.Mono,
 				BackColor = Theme.P.SurfaceSunken, ForeColor = UiKit.TextPrimary, WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both, DetectUrls = false
 			};
-			UiKit.Themed(txtDetail, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });
+			// No ForeColor: on a RichTextBox it recolours every character; the detail is redrawn instead.
+			UiKit.Themed(txtDetail, c => { c.BackColor = Theme.P.SurfaceSunken; ShowSelected(); });
 			detail.Controls.Add(head, 0, 0);
 			detail.Controls.Add(UiKit.Sunken(txtDetail, Theme.S.Sm), 0, 1);
 			layout.Controls.Add(detail, 0, 5);

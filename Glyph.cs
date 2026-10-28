@@ -19,6 +19,7 @@ namespace TLV_Parser
 		public const string StatusWords = "\uE946";  // info
 		public const string Glossary    = "\uE82D";  // book
 		public const string Alu         = "\uE7B8";  // package
+		public const string Profile     = "\uE9D5";  // checklist
 
 		public const string Settings    = "\uE713";
 		public const string Help        = "\uE897";

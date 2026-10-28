@@ -47,15 +47,16 @@ public class MainWindowTabsTests
 
 			// Pages follow the rail: the Data group, then keys, card, settings, help.
 			Assert.Equal(
-				new[] { "Parser", "Compare", "Data Validation", "ALU Viewer", "CA", "IPK", "Certification", "Card Reader", "Schemes", "Issuer Keys", "CA Keys", "Status Words", "Glossary" },
+				new[] { "Parser", "Compare", "Data Validation", "ALU Viewer", "Profile Compare", "CA", "IPK", "Certification", "Card Reader", "Schemes", "Issuer Keys", "CA Keys", "Status Words", "Glossary" },
 				tabs.TabPages.Cast<TabPage>().Select(p => p.Text.Trim()).ToArray());
 
 			Assert.IsType<DataValidatorForm>(tabs.TabPages[2].Controls[0]);
 			Assert.IsType<AluScreen>(tabs.TabPages[3].Controls[0]);
-			Assert.IsType<CaCreatorForm>(tabs.TabPages[4].Controls[0]);
-			Assert.IsType<IpkSigningForm>(tabs.TabPages[5].Controls[0]);
-			Assert.IsType<CertificationForm>(tabs.TabPages[6].Controls[0]);
-			Assert.IsType<CardReaderForm>(tabs.TabPages[7].Controls[0]);
+			Assert.IsType<ProfileCompareScreen>(tabs.TabPages[4].Controls[0]);
+			Assert.IsType<CaCreatorForm>(tabs.TabPages[5].Controls[0]);
+			Assert.IsType<IpkSigningForm>(tabs.TabPages[6].Controls[0]);
+			Assert.IsType<CertificationForm>(tabs.TabPages[7].Controls[0]);
+			Assert.IsType<CardReaderForm>(tabs.TabPages[8].Controls[0]);
 		});
 	}
 

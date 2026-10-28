@@ -48,8 +48,7 @@ namespace TLV_Parser
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			split.Panel1.BackColor = Canvas;
-			split.Panel2.BackColor = Canvas;
+			UiKit.ThemedSplit(split);
 			split.Panel1.Padding = new Padding(0, 0, 4, 0);
 			split.Panel2.Padding = new Padding(4, 0, 0, 0);
 			split.Panel1.Controls.Add(BuildFormCard());
@@ -130,7 +129,9 @@ namespace TLV_Parser
 				WordWrap = true,
 				ScrollBars = RichTextBoxScrollBars.Vertical
 			};
-			UiKit.Themed(txtResult, c => { c.BackColor = Theme.P.SurfaceSunken; c.ForeColor = Theme.P.Ink; });
+			// No ForeColor: on a RichTextBox it recolours every character. Validation only reads
+			// the fields, so re-running it redraws the result in the new palette.
+			UiKit.Themed(txtResult, c => { c.BackColor = Theme.P.SurfaceSunken; if (c.Text.Length > 0) BtnValidate_Click(this, EventArgs.Empty); });
 			body.Controls.Add(UiKit.Sunken(txtResult));
 			return card;
 		}

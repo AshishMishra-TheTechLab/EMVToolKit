@@ -217,6 +217,12 @@ namespace TLV_Parser
 			{
 				("Visa",       "A000000003", "visa.json"),
 				("MasterCard", "A000000004", "mastercard.json"),
+				("UnionPay",   "A000000333", "unionpay.json"),
+				("Amex",       "A000000025", "amex.json"),
+				("Discover",   "A000000152", "discover.json"),
+				("Interac",    "A000000277", "interac.json"),
+				("eftpos",     "A000000384", "eftpos.json"),
+				("JCB",        "A000000065", "jcb.json"),
 				("Maal",       "A000000941", "maal.json"),
 				("Jaywan",     "A000000912", "jaywan.json"),
 				("Himyan",     "A000000884", "himyan.json")

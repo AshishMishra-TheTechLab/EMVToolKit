@@ -1089,6 +1089,8 @@ namespace TLV_Parser
 		{
 			lv.OwnerDraw = true;
 			lv.FullRowSelect = true;
+			// Owner-drawn rows repaint on every hover; without a back buffer they flicker.
+			typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(lv, true);
 			lv.BorderStyle = BorderStyle.None;
 			lv.Font = UiFonts.Body;
 			lv.BackColor = Theme.P.SurfaceSunken;
@@ -1341,6 +1343,29 @@ namespace TLV_Parser
 			EventHandler h = (s, e) => { if (!c.IsDisposed) apply(c); };
 			Theme.Changed += h;
 			c.Disposed += (s, e) => Theme.Changed -= h;
+		}
+
+		// The splitter strip is the container's own BackColor; without this it keeps the palette it was built with.
+		public static void ThemedSplit(SplitContainer split) => Themed(split, c =>
+		{
+			var s = (SplitContainer)c;
+			s.BackColor = s.Panel1.BackColor = s.Panel2.BackColor = Theme.P.Canvas;
+		});
+
+		[System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+		private static extern int SetWindowTheme(IntPtr hWnd, string? appName, string? idList);
+
+		public static void ThemedTree(TreeView tree)
+		{
+			void Native() { if (tree.IsHandleCreated) SetWindowTheme(tree.Handle, Theme.IsDark ? "DarkMode_Explorer" : "Explorer", null); }
+			tree.HandleCreated += (s, e) => Native();
+			Themed(tree, c =>
+			{
+				tree.BackColor = Theme.P.SurfaceSunken;
+				tree.ForeColor = Theme.P.Ink;
+				tree.LineColor = Theme.P.InkFaint;
+				Native();
+			});
 		}
 	}
 

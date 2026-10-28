@@ -553,8 +553,9 @@ namespace TLV_Parser
 
 		// Called from the run's thread when the CVM list selects an offline PIN and
 		// none was typed: the PIN dialog on the UI thread. The PIN is kept for the
-		// other interface's pass so it is asked once per run.
-		private string? AskForPin(bool enciphered, string? tries, LiveTransactionOptions keys)
+		// other interface's pass only once the card accepts it (see PinAccepted),
+		// so a mistyped PIN is asked again instead of spending a second PIN try.
+		private string? AskForPin(bool enciphered, string? tries)
 		{
 			string? pin = null;
 			if (PinPromptOverride != null) pin = PinPromptOverride(enciphered, tries);
@@ -565,7 +566,6 @@ namespace TLV_Parser
 					using var f = new PinPromptForm(PinPromptForm.Message(enciphered, tries));
 					if (f.ShowDialog(FindForm()) == DialogResult.OK) pin = f.Pin;
 				});
-			if (!string.IsNullOrEmpty(pin)) keys.OfflinePin = pin;
 			return pin;
 		}
 
@@ -579,7 +579,11 @@ namespace TLV_Parser
 			{
 				var oc = new RunOutcome();
 				var opt = baseOpt.With(iface); opt.OnSection = onSection; opt.OnTrace = onSection == null ? null : _onTrace;
-				if (keys.AskPin) opt.AskPin = (enciphered, tries) => AskForPin(enciphered, tries, keys);
+				if (keys.AskPin)
+				{
+					opt.AskPin = AskForPin;
+					opt.PinAccepted = pin => keys.OfflinePin = pin;
+				}
 				try
 				{
 					oc.Txn = transaction ? LiveTransaction.Run(card, opt, keys, catalog) : LiveTransaction.RunOda(card, opt, catalog);
