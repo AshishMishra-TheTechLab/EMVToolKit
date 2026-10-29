@@ -166,8 +166,8 @@ namespace TLV_Parser
 
 			// Flash ON — bright blue
 			rtb.Select(start, length);
-			rtb.SelectionBackColor = Color.FromArgb(100, 170, 255);
-			rtb.SelectionColor = Color.FromArgb(10, 30, 80);
+			rtb.SelectionBackColor = Theme.P.Accent;
+			rtb.SelectionColor = Theme.IsDark ? Theme.P.Canvas : Color.White;
 			rtb.Select(start + length, 0);
 
 			await Task.Delay(700);
@@ -185,24 +185,16 @@ namespace TLV_Parser
 		// ── COLOUR LOOKUP (shared with ApplyDiffHighlights) ───────────────
 		private void GetDiffColours(DiffKind kind, DiffSide side, out Color bg, out Color fg)
 		{
-			bg = Color.White;
-			fg = Color.FromArgb(30, 35, 45);
+			bg = Theme.P.SurfaceSunken;
+			fg = Theme.P.Ink;
 
-			if (kind == DiffKind.Modified)
-			{
-				bg = Color.FromArgb(255, 243, 205);   // amber
-				fg = Color.FromArgb(130, 80, 0);
-			}
-			else if (kind == DiffKind.Added && side == DiffSide.Right)
-			{
-				bg = Color.FromArgb(209, 242, 220);   // green
-				fg = Color.FromArgb(20, 110, 50);
-			}
-			else if (kind == DiffKind.Removed && side == DiffSide.Left)
-			{
-				bg = Color.FromArgb(252, 215, 215);   // red
-				fg = Color.FromArgb(160, 30, 30);
-			}
+			var state =
+				kind == DiffKind.Modified ? Theme.Status.Warn :
+				kind == DiffKind.Added && side == DiffSide.Right ? Theme.Status.Pass :
+				kind == DiffKind.Removed && side == DiffSide.Left ? Theme.Status.Fail :
+				(Theme.Status?)null;
+
+			if (state is { } s) { bg = Theme.Bg(s); fg = Theme.Fg(s); }
 		}
 
 		// ── COMPARE ──────────────────────────────────────────────────────
@@ -219,7 +211,7 @@ namespace TLV_Parser
 
 			if (leftLines.Length == 0 && rightLines.Length == 0)
 			{
-				MessageBox.Show("Both panels are empty. Please load or paste data first.",
+				Msg.Show("Both panels are empty. Please load or paste data first.",
 					"Nothing to Compare", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				txtLeft.ResumeLayout();
 				txtRight.ResumeLayout();
@@ -240,9 +232,7 @@ namespace TLV_Parser
 				? "Files are identical — no differences found."
 				: $"Summary:   {changed} modified     {added} added     {removed} removed";
 
-			lblSummary.ForeColor = total == 0
-				? Color.FromArgb(34, 163, 105)
-				: Color.FromArgb(60, 75, 100);
+			lblSummary.ForeColor = total == 0 ? Theme.Fg(Theme.Status.Pass) : Theme.P.Ink;
 
 			txtLeft.ResumeLayout();
 			txtRight.ResumeLayout();
@@ -257,7 +247,7 @@ namespace TLV_Parser
 			txtRight.Tag = null;
 			_lastDiff = new List<DiffEntry>();
 			lblSummary.Text = "No comparison run yet.";
-			lblSummary.ForeColor = Color.FromArgb(120, 130, 148);
+			lblSummary.ForeColor = Theme.P.InkMuted;
 		}
 
 		// ── DIFF MODEL ───────────────────────────────────────────────────
@@ -388,9 +378,27 @@ namespace TLV_Parser
 		private void ResetHighlights(RichTextBox rtb)
 		{
 			rtb.Select(0, rtb.TextLength);
-			rtb.SelectionBackColor = rtb.BackColor;
-			rtb.SelectionColor = Color.FromArgb(30, 35, 45);
+			rtb.SelectionBackColor = Theme.P.SurfaceSunken;
+			rtb.SelectionColor = Theme.P.Ink;
 			rtb.Select(0, 0);
+		}
+
+		// Re-applies the plain and diff colours in the current palette, keeping the caret.
+		private void RecolorPane(RichTextBox rtb, DiffSide side)
+		{
+			int caret = rtb.SelectionStart;
+			rtb.SuspendLayout();
+			ResetHighlights(rtb);
+			if (_lastDiff.Count > 0) ApplyDiffHighlights(rtb, _lastDiff, side);
+			rtb.Select(Math.Min(caret, rtb.TextLength), 0);
+			rtb.ResumeLayout();
+		}
+
+		private void RecolorPanes()
+		{
+			if (txtLeft == null || txtRight == null) return;
+			RecolorPane(txtLeft, DiffSide.Left);
+			RecolorPane(txtRight, DiffSide.Right);
 		}
 	}
 }

@@ -23,6 +23,11 @@ CVC_OFFSET = 6
 #   MCHIP session key diversified with ATC and unpredictable number
 CVN = 18
 
+# Issuer script MAC input order (K-03):
+#   EMV     header || ATC || ARQC || data   (EMV Book 2 §9.2.1; default)
+#   LEGACY  ATC || ARQC || header || data   (for cards personalised to expect it)
+SCRIPT_MAC = EMV
+
 # Reference transaction values (optional). Fixed so runs are comparable.
 ATC = 0001
 UN  = 12345678

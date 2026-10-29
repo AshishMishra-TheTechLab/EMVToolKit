@@ -13,8 +13,12 @@ namespace TLV_Parser
 		public string? Un;                       // null: random per read
 		public string Ttq = "B6004000";          // 9F66: MSD, qVSDC, EMV contact, online PIN, signature; the ODA bit is added only when offline data authentication is planned (see TtqWithOda)
 		public string? PreferredAid;             // pick this AID when the directory lists several
+		public Func<IReadOnlyList<CardApplication>, string?>? SelectApplication;   // null result cancels selection
 		public bool GetData = true;              // GET DATA for ATC, last online ATC, PIN try counter, log format
 		public bool ReadLog = true;              // follow 9F4D: GET DATA 9F4F and the log records
+		public Func<bool, string?, string?>? AskPin;   // (enciphered, PIN try counter) → the PIN, or null to go on without one; asked when an offline PIN rule applies and none was typed
+		public Action<string>? PinAccepted;      // called with a prompted PIN only after the card answered 9000 to VERIFY
+		public bool FullRead;                    // Read Card: also every record of SFI 1-20 outside the AFL and every GET DATA object the scheme defines, for the full XEMV image
 		public Dictionary<string, string> Terminal = new(StringComparer.OrdinalIgnoreCase);   // terminal data that beats the defaults (tag → hex)
 		public Func<string, string, RsaPublicKey?>? CaLookup;   // (RID, CA index) → CA public key, for offline data authentication
 		public Action<string>? OnSection;        // progress: called with each section title as the read proceeds
@@ -23,6 +27,8 @@ namespace TLV_Parser
 		public string FloorLimit = "000000000000";   // zero: every amount goes online, as most test terminals are set
 		public string TacDenial = "0010000000", TacOnline = "DC4004F800", TacDefault = "DC4000A800";
 	}
+
+	public sealed record CardApplication(string Aid, string Name);
 
 	public enum StageStatus { Pass, Fail, Warn, Info, NotRun }
 
@@ -38,6 +44,7 @@ namespace TLV_Parser
 	public sealed class StageResult
 	{
 		public string Name = "", Summary = "";
+		public string Section = "";               // the trace section (progress step) the stage belongs to
 		public StageStatus Status;
 		public readonly List<string> Evidence = new();
 	}
@@ -88,7 +95,7 @@ namespace TLV_Parser
 		public readonly List<StageResult> Stages = new();
 		public StageResult Stage(string name, StageStatus status, string summary, string? sectionTitle = null)
 		{
-			var s = new StageResult { Name = name, Status = status, Summary = summary };
+			var s = new StageResult { Name = name, Status = status, Summary = summary, Section = sectionTitle ?? "" };
 			if (sectionTitle != null) s.Evidence.AddRange(SectionLines(sectionTitle));
 			Stages.Add(s);
 			return s;
@@ -109,9 +116,12 @@ namespace TLV_Parser
 		public readonly List<(int Sfi, int Rec, string Hex, string Sw)> RecordsRaw = new();
 		public readonly Dictionary<string, string> GetDataRaw = new();
 		public readonly List<PvtCheck> Checks = new();
+		public readonly List<OfflineTestResult> OfflineTests = new();   // the offline cryptography tests of this run, one verdict each
 		public readonly TraceList Trace = new();
 		public readonly List<string> Warnings = new();
-		public string Perso = "";                // the read image in XEMV DGI form
+		public string Perso = "";                // the read image in XEMV DGI form (FCI, GPO, AFL records)
+		public string FullPerso = "";            // with a full read: everything the card gave, as XEMV (adds the other records and GET DATA objects)
+		public readonly List<(int Sfi, int Rec, string Hex)> ExtraRecords = new();   // records found outside the AFL by the full read
 		public CardImage? Image;
 	}
 
@@ -155,21 +165,23 @@ namespace TLV_Parser
 			}
 			if (r.Aids.Count == 0)
 			{
-				r.Warnings.Add("No payment directory (PPSE/PSE) with applications; trying the known scheme RIDs.");
-				foreach (var s in catalog.Schemes)
-				{
-					var (resp, sw) = Select(card, r, HexUtil.Bytes(s.Rid), $"SELECT RID {s.Rid} ({s.Name}, partial)");
-					if (sw != "9000") continue;
-					string? aid = Ber.Find(Ber.Inner6F(resp), "84");
-					if (aid != null) { r.Aids.Add(aid); break; }
-				}
+				r.Warnings.Add("No payment directory (PPSE/PSE) with applications; trying the AIDs and RIDs of every scheme (Visa, Mastercard, UnionPay, Jaywan, Himyan, Maal, CPACE and the user's own schemes).");
+				TryCandidateAids(card, r, catalog);
 			}
 			if (r.Aids.Count == 0) throw new CardReadException("The card has no payment application this tool knows how to select.", r);
 			if (r.Interface == "") r.Interface = opt.Interface == ReadInterface.Contact ? "contact" : opt.Interface == ReadInterface.Contactless ? "contactless" : ReaderHint(card.Name) ?? AtrHint(card.Atr) ?? "unknown";
 			r.Trace.Add("Applications: " + string.Join(", ", r.Aids.Select(a => r.AidLabels.TryGetValue(a, out var l) && l.Length > 0 ? $"{a} ({l})" : a)));
 
 			// 2. SELECT AID
-			r.Aid = opt.PreferredAid != null && r.Aids.Contains(opt.PreferredAid, StringComparer.OrdinalIgnoreCase) ? opt.PreferredAid : r.Aids[0];
+			string? selected = opt.PreferredAid != null && r.Aids.Contains(opt.PreferredAid, StringComparer.OrdinalIgnoreCase)
+				? opt.PreferredAid
+				: r.Aids.Count > 1 && opt.SelectApplication != null
+					? opt.SelectApplication(r.Aids.Select(a => new CardApplication(a, r.AidLabels.TryGetValue(a, out var name) ? name : "")).ToList())
+					: r.Aids[0];
+			if (selected == null) throw new CardReadException("Application selection was cancelled.", r);
+			if (!r.Aids.Contains(selected, StringComparer.OrdinalIgnoreCase))
+				throw new CardReadException($"The selected application {selected} is not in the card's application directory.", r);
+			r.Aid = r.Aids.First(a => a.Equals(selected, StringComparison.OrdinalIgnoreCase));
 			var (fciResp, fciSw) = Select(card, r, HexUtil.Bytes(r.Aid), $"SELECT AID {r.Aid}");
 			if (fciSw != "9000") throw new CardReadException($"SELECT AID {r.Aid} failed with {fciSw}.", r);
 			r.AppFciRaw = fciResp;
@@ -221,7 +233,18 @@ namespace TLV_Parser
 				r.Section("GET DATA");
 				var tags = new List<string> { "9F36", "9F13", "9F17" };
 				if (r.LogFormat.Length == 0) tags.Add("9F4F");
-				tags.AddRange(SchemeGetDataTags(scheme?.Name));
+				tags.AddRange(scheme is { GetData.Count: > 0 } ? scheme.GetData : SchemeGetDataTags(scheme?.Name));
+				if (opt.FullRead)
+				{
+					// Every primitive proprietary object the scheme's catalogue names and the
+					// records did not carry: 9Fxx / DFxx / Cx / Dx.
+					var inRecords = new HashSet<string>(r.Records.SelectMany(rec => Ber.Walk(Ber.Find(rec.Hex, "70") ?? "").Select(t => t.Tag)), StringComparer.OrdinalIgnoreCase);
+					foreach (var t in scheme?.Tags.Keys ?? Enumerable.Empty<string>())
+						if (IsGetDataCandidate(t) && !inRecords.Contains(t) && !tags.Contains(t, StringComparer.OrdinalIgnoreCase)) tags.Add(t);
+					foreach (var t in new[] { "9F14", "9F23", "9F52", "9F53", "9F54", "9F56", "9F58", "9F59", "9F5C", "9F72", "9F75", "9F7D" })
+						if (!inRecords.Contains(t) && !tags.Contains(t)) tags.Add(t);
+				}
+				tags = tags.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 				foreach (var tag in tags)
 				{
 					var (resp, sw) = Send(card, r, $"GET DATA {tag} ({catalog.ResolveName(tag, scheme)})", $"80CA{tag}00");
@@ -231,7 +254,12 @@ namespace TLV_Parser
 					r.Trace.AddRange(IadDecoder.ApplicationControlRuPay(df13).Select(l => "  " + l));
 			}
 
+			// 6b. Full read: the records outside the AFL (SFI 1-20), so the XEMV
+			//     image carries everything the card will give.
+			if (opt.FullRead) ReadAllRecords(card, r);
+
 			r.Perso = BuildPerso(r);
+			r.FullPerso = opt.FullRead ? BuildFullPerso(r) : r.Perso;
 			try
 			{
 				var parser = new EmvTlvParser { Catalog = catalog };
@@ -571,7 +599,8 @@ namespace TLV_Parser
 		{
 			if (Ber.Find(entry61, "4F") is not { } aid || r.Aids.Contains(aid, StringComparer.OrdinalIgnoreCase)) return;
 			r.Aids.Add(aid);
-			if (Ber.Find(entry61, "50") is { } label) r.AidLabels[aid] = Ascii(label);
+			if (Ber.Find(entry61, "9F12") is { } preferredName) r.AidLabels[aid] = Ascii(preferredName);
+			else if (Ber.Find(entry61, "50") is { } label) r.AidLabels[aid] = Ascii(label);
 		}
 
 		private static void ListPse(ICardTransport card, string fci, CardReadResult r)
@@ -711,6 +740,84 @@ namespace TLV_Parser
 		// ── The image in XEMV form ───────────────────────────────────────
 		// DGI 9102 = FCI (inside 6F), 9104 = AIP + AFL (+ rest of the GPO
 		// template), SFI||record = the record as read (70 …).
+		// Everything read, as XEMV: FCI (9102), GPO (9104), every record by its
+		// SFI and number (DGI = SFI || record, as EMV CPS numbers them), the PSE
+		// directory records, and each GET DATA object as a DGI named by its tag.
+		public static string BuildFullPerso(CardReadResult r)
+		{
+			var parts = new List<string>();
+			if (r.Fci.Length > 0) parts.Add(Dgi("9102", r.Fci));
+			if (r.GpoResponse.Length > 0) parts.Add(Dgi("9104", r.GpoResponse));
+			var all = r.Records.Concat(r.ExtraRecords).GroupBy(x => (x.Sfi, x.Rec)).Select(g => g.First()).OrderBy(x => x.Sfi).ThenBy(x => x.Rec);
+			foreach (var (sfi, rec, hex) in all) parts.Add(Dgi($"{sfi:X2}{rec:X2}", hex));
+			foreach (var (tag, value) in r.Data.Where(d => d.Key.Length == 4).OrderBy(d => d.Key, StringComparer.Ordinal))
+				parts.Add(Dgi(tag, tag + HexUtil.BerLength(value.Length / 2) + value));
+			return "XEMV" + string.Join("~", parts);
+		}
+
+		private static bool IsGetDataCandidate(string tag)
+		{
+			if (tag.Length != 4 || !HexUtil.IsHex(tag)) return false;
+			int b1 = Convert.ToInt32(tag.Substring(0, 2), 16);
+			if ((b1 & 0x20) != 0) return false;            // constructed: templates are not GET DATA objects
+			return tag.StartsWith("9F") || tag.StartsWith("DF") || (b1 & 0xC0) == 0xC0;
+		}
+
+		// SFI 1-20, records 1-16, skipping what the AFL already read: stop a file
+		// at the first record that is missing; skip a file the card does not have.
+		private static void ReadAllRecords(ICardTransport card, CardReadResult r)
+		{
+			r.Section("READ ALL RECORDS");
+			r.Trace.Add("Full read: every record of SFI 1 to 20 outside the AFL.");
+			var done = new HashSet<(int, int)>(r.RecordsRaw.Select(x => (x.Sfi, x.Rec)));
+			for (int sfi = 1; sfi <= 20; sfi++)
+			{
+				for (int rec = 1; rec <= 16; rec++)
+				{
+					if (done.Contains((sfi, rec))) continue;
+					var (resp, sw) = Send(card, r, $"READ RECORD SFI {sfi} record {rec} (full read)", $"00B2{rec:X2}{(sfi << 3) | 4:X2}00");
+					if (sw == "9000" && resp.Length > 0) { r.ExtraRecords.Add((sfi, rec, resp)); continue; }
+					if (sw is "6A82" or "6A81" or "6986" or "6985" or "6982") break;   // no such file, or not readable
+					if (sw == "6A83") break;                                           // no more records in this file
+				}
+			}
+			r.Trace.Add($"Full read: {r.ExtraRecords.Count} record(s) outside the AFL.");
+		}
+
+		// No directory: every scheme's listed AIDs, then each RID by partial
+		// selection with "next occurrence" to list every application under it.
+		private static void TryCandidateAids(ICardTransport card, CardReadResult r, TagCatalog catalog)
+		{
+			var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var s in catalog.Schemes)
+			{
+				foreach (var aid in s.Aids)
+				{
+					if (!tried.Add(aid)) continue;
+					var (resp, sw) = Select(card, r, HexUtil.Bytes(aid), $"SELECT {aid} ({s.Name})");
+					if (sw is "9000" or "6283" && Ber.Find(Ber.Inner6F(resp), "84") is { } df && !r.Aids.Contains(df, StringComparer.OrdinalIgnoreCase))
+					{ r.Aids.Add(df); if (Ber.Find(Ber.Find(Ber.Inner6F(resp), "A5") ?? "", "50") is { } lb) r.AidLabels[df] = Ascii(lb); }
+				}
+				if (s.Rid.Length == 0 || !tried.Add(s.Rid)) continue;
+				string? last = null;
+				for (int n = 0; n < 8; n++)
+				{
+					string p2 = n == 0 ? "00" : "02";
+					string apdu = "00A404" + p2 + (s.Rid.Length / 2).ToString("X2") + s.Rid + "00";
+					var (resp, sw) = Send(card, r, n == 0 ? $"SELECT RID {s.Rid} ({s.Name}, partial)" : $"SELECT RID {s.Rid} ({s.Name}, next occurrence)", apdu);
+					if (sw is not ("9000" or "6283")) break;
+					string? df = Ber.Find(Ber.Inner6F(resp), "84");
+					if (df == null || df.Equals(last, StringComparison.OrdinalIgnoreCase)) break;
+					last = df;
+					if (!r.Aids.Contains(df, StringComparer.OrdinalIgnoreCase))
+					{
+						r.Aids.Add(df);
+						if (Ber.Find(Ber.Find(Ber.Inner6F(resp), "A5") ?? "", "50") is { } lb) r.AidLabels[df] = Ascii(lb);
+					}
+				}
+			}
+		}
+
 		public static string BuildPerso(CardReadResult r)
 		{
 			var parts = new List<string>();
@@ -734,7 +841,7 @@ namespace TLV_Parser
 		public static (string Resp, string Sw) Send(ICardTransport card, CardReadResult r, string what, string apduHex)
 		{
 			r.Trace.Add($"> {what}");
-			r.Trace.Add($"  {apduHex}");
+			r.Trace.Add($"  {MaskPlaintextPin(apduHex)}");
 			byte[] resp = card.Transmit(HexUtil.Bytes(apduHex));
 			// T=0 conventions: 61xx → GET RESPONSE, 6Cxx → resend with Le = xx
 			for (int guard = 0; guard < 4 && resp.Length >= 2; guard++)
@@ -755,6 +862,17 @@ namespace TLV_Parser
 			string body = HexUtil.Hex(resp, 0, resp.Length - 2);
 			r.Trace.Add($"< {(body.Length > 0 ? body + " " : "")}{sw}{(sw == "9000" ? "" : "  (" + SwText(sw) + ")")}");
 			return (body, sw);
+		}
+
+		// The trace, progress window and reports must never show a cardholder PIN.
+		// Plaintext VERIFY (P2 80) carries it in clear in the format 2 block; keep the
+		// control and length nibbles and the padding so the block format can still be checked.
+		public static string MaskPlaintextPin(string apduHex)
+		{
+			if (!apduHex.StartsWith("0020008008", StringComparison.OrdinalIgnoreCase) || apduHex.Length < 26) return apduHex;
+			int len = Convert.ToInt32(apduHex.Substring(11, 1), 16);
+			if (len is < 4 or > 12) return apduHex;
+			return apduHex.Substring(0, 12) + new string('*', len) + apduHex.Substring(12 + len);
 		}
 
 		// Which interface the card was read through. A dual-interface card answers
@@ -799,21 +917,8 @@ namespace TLV_Parser
 			return b1.ToString("X2") + ttq.Substring(2);
 		}
 
-		public static string SwText(string sw) => sw switch
-		{
-			"9000" => "OK",
-			"6A82" => "file or application not found",
-			"6A83" => "record not found",
-			"6985" => "conditions of use not satisfied",
-			"6983" => "application blocked",
-			"6984" => "referenced data invalidated",
-			"6A81" => "function not supported",
-			"6A86" => "incorrect P1 P2",
-			"6D00" => "instruction not supported",
-			"6E00" => "class not supported",
-			"6700" => "wrong length",
-			_ => sw.StartsWith("63C") ? $"counter {sw[3]}" : "error"
-		};
+		// Short meaning of a status word, from the full table (Screens > Status Words).
+		public static string SwText(string sw) => sw == "9000" ? "OK" : StatusWords.Short(sw);
 
 		private static string Ascii(string hex)
 		{

@@ -84,6 +84,57 @@ public class CardReaderTests
 	}
 
 	[Fact]
+	public void Multiple_applications_are_presented_with_AID_and_name_before_SELECT_AID()
+	{
+		const string secondAid = "A0000000041010";
+		var card = new ScriptedCard();
+		string first = T("61", T("4F", Aid) + T("50", NameHex("Visa Debit")));
+		string second = T("61", T("4F", secondAid) + T("50", NameHex("Mastercard")) + T("9F12", NameHex("Mastercard Credit")));
+		string ppseFci = T("6F", T("84", NameHex(EmvCardReader.PpseName)) + T("A5", T("BF0C", first + second)));
+		card.Script[SelectApdu(NameHex(EmvCardReader.PpseName))] = ppseFci + "9000";
+		card.Script[SelectApdu(secondAid)] = T("6F", T("84", secondAid) + T("A5", T("50", NameHex("Mastercard Credit")))) + "9000";
+		card.Dynamic = apdu => apdu.StartsWith("80A8") ? T("80", "0000") + "9000" : null;
+
+		IReadOnlyList<CardApplication>? offered = null;
+		var result = EmvCardReader.Read(card, new ReadOptions
+		{
+			GetData = false,
+			ReadLog = false,
+			SelectApplication = applications => { offered = applications; return secondAid; }
+		});
+
+		Assert.NotNull(offered);
+		Assert.Equal(new[] { Aid, secondAid }, offered!.Select(a => a.Aid));
+		Assert.Equal(new[] { "Visa Debit", "Mastercard Credit" }, offered.Select(a => a.Name));
+		Assert.Equal(secondAid, result.Aid);
+		Assert.Contains(SelectApdu(secondAid), card.Received);
+		Assert.DoesNotContain(SelectApdu(Aid), card.Received);
+
+		// One 61 entry per application is the directory's normal shape, not a repeated tag.
+		var once = result.Checks.Single(c => c.Id == "PSE FCI 015");
+		Assert.Equal(PvtStatus.Pass, once.Status);
+	}
+
+	[Fact]
+	public void Cancelling_multiple_application_selection_stops_before_SELECT_AID()
+	{
+		const string secondAid = "A0000000041010";
+		var card = new ScriptedCard();
+		string entries = T("61", T("4F", Aid) + T("50", NameHex("Visa"))) +
+			T("61", T("4F", secondAid) + T("50", NameHex("Mastercard")));
+		card.Script[SelectApdu(NameHex(EmvCardReader.PpseName))] = T("6F", T("A5", T("BF0C", entries))) + "9000";
+
+		var ex = Assert.Throws<CardReadException>(() => EmvCardReader.Read(card, new ReadOptions
+		{
+			SelectApplication = _ => null
+		}));
+
+		Assert.Contains("cancelled", ex.Message, StringComparison.OrdinalIgnoreCase);
+		Assert.DoesNotContain(SelectApdu(Aid), card.Received);
+		Assert.DoesNotContain(SelectApdu(secondAid), card.Received);
+	}
+
+	[Fact]
 	public void The_read_image_parses_and_builds_a_card_image_like_perso_data()
 	{
 		var r = EmvCardReader.Read(VisaContactless(), new ReadOptions { Un = "11223344" });
@@ -118,7 +169,7 @@ public class CardReaderTests
 		var r = EmvCardReader.Read(c, new ReadOptions { Interface = ReadInterface.Contact, GetData = false });
 
 		Assert.Contains(c.Received, a => a == SelectApdu(NameHex(EmvCardReader.PseName)));
-		Assert.Contains(r.Warnings, w => w.Contains("known scheme RIDs"));
+		Assert.Contains(r.Warnings, w => w.Contains("AIDs and RIDs of every scheme"));
 		Assert.Equal("contact", r.Interface);
 		Assert.Equal("3900", r.Aip);
 		Assert.Equal("08010100", r.Afl);
@@ -157,7 +208,7 @@ public class CardReaderTests
 	}
 
 	[Fact]
-	public void Card_reader_tab_reads_a_scripted_card_and_hands_the_image_to_the_other_tabs()
+	public void Card_reader_tab_reads_a_scripted_card_and_offers_export_without_a_To_Parser_action()
 	{
 		Exception? failure = null;
 		var t = new Thread(() =>
@@ -169,8 +220,6 @@ public class CardReaderTests
 					ListOverride = () => new[] { "Scripted reader" },
 					ConnectOverride = _ => VisaContactless()
 				};
-				string? toParser = null;
-				form.SendToParser += d => toParser = d;
 				form.RefreshReaders();
 
 				var r = form.ReadCard();
@@ -178,20 +227,59 @@ public class CardReaderTests
 				Assert.Equal(2, r!.Records.Count);
 
 				var buttons = AllControls(form).OfType<Button>().GroupBy(b => b.Text).ToDictionary(g => g.Key, g => g.First());
-				Assert.True(buttons["To Parser"].Enabled);
-				buttons["To Parser"].PerformClick();
-				Assert.Equal(r.Perso, toParser);
+				Assert.DoesNotContain("To Parser", buttons.Keys);
+				Assert.True(buttons["Save XEMV"].Enabled);
+				string xemv = CardReaderForm.XemvOf(r);
+				Assert.StartsWith("XEMV9102", xemv);
 
 				var boxes = AllControls(form).OfType<RichTextBox>().ToList();
-				Assert.Single(boxes);   // only the APDU trace: the parsed records are shown by "To Parser"
+				Assert.Single(boxes);
 				Assert.Contains(boxes, b => b.Text.Contains("GET PROCESSING OPTIONS"));
-				Assert.Contains("DGI: 0101", new EmvTlvParser().FormatOutput(new EmvTlvParser().ParseEmvData(toParser!)));
+				Assert.Contains("DGI: 0101", new EmvTlvParser().FormatOutput(new EmvTlvParser().ParseEmvData(xemv)));
 			}
 			catch (Exception ex) { failure = ex; }
 		});
 		t.SetApartmentState(ApartmentState.STA);
 		t.Start(); t.Join();
 		if (failure != null) throw new Xunit.Sdk.XunitException(failure.ToString());
+	}
+
+	[Fact]
+	public void Prompted_application_remains_selected_in_the_application_dropdown()
+	{
+		Exception? failure = null;
+		var thread = new Thread(() =>
+		{
+			try
+			{
+				const string secondAid = "A0000000041010";
+				using var form = new CardReaderForm
+				{
+					ListOverride = () => new[] { "Scripted reader" },
+					ApplicationSelectorOverride = _ => secondAid,
+					ConnectOverride = _ => MultipleApplicationCard(secondAid)
+				};
+				form.RefreshReaders();
+				var result = form.ReadCard();
+				Assert.Equal(secondAid, result!.Aid);
+				Assert.Equal(secondAid, form.SelectedAid);
+			}
+			catch (Exception ex) { failure = ex; }
+		});
+		thread.SetApartmentState(ApartmentState.STA);
+		thread.Start(); thread.Join();
+		if (failure != null) throw new Xunit.Sdk.XunitException(failure.ToString());
+	}
+
+	private static ScriptedCard MultipleApplicationCard(string secondAid)
+	{
+		var card = new ScriptedCard();
+		string entries = T("61", T("4F", Aid) + T("50", NameHex("Visa"))) +
+			T("61", T("4F", secondAid) + T("50", NameHex("Mastercard")));
+		card.Script[SelectApdu(NameHex(EmvCardReader.PpseName))] = T("6F", T("A5", T("BF0C", entries))) + "9000";
+		card.Script[SelectApdu(secondAid)] = T("6F", T("84", secondAid) + T("A5", T("50", NameHex("Mastercard")))) + "9000";
+		card.Dynamic = apdu => apdu.StartsWith("80A8") ? T("80", "0000") + "9000" : null;
+		return card;
 	}
 
 	private static IEnumerable<Control> AllControls(Control root)
@@ -328,7 +416,7 @@ public class TransactionReportTests
 		Assert.Contains("A0000000031010", xml);                   // AID
 		Assert.Contains(">Visa<", xml);                           // scheme
 		Assert.Contains(">PASS<", xml);                           // verdict is PASS or FAIL
-		Assert.Contains("TRANSACTION APPROVED — test", xml);      // the reason line under it
+		Assert.DoesNotContain("TRANSACTION APPROVED — test", xml);   // the verdict section carries PASS / FAIL only
 		Assert.DoesNotContain("0E4C92", xml);                     // content in black; only fail and warn colours
 		using var sr2 = new StreamReader(zip.GetEntry("word/styles.xml")!.Open());
 		string styles = sr2.ReadToEnd();
@@ -344,7 +432,6 @@ public class TransactionReportTests
 			Assert.Contains($"w:name=\"stage{i}\"", xml);
 			Assert.Contains(System.Security.SecurityElement.Escape(s.Name)!, xml);
 		}
-		Assert.Contains("What this step does", xml);
 		Assert.Contains("GENERATE AC (ARQC + CDA)", xml);         // the APDU trace is in the details
 		Assert.Contains("back to the results table", xml);
 	}
@@ -371,11 +458,13 @@ public class ReportVerdictTests
 		using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(docx));
 		using var reader = new StreamReader(zip.GetEntry("word/document.xml")!.Open());
 		string xml = reader.ReadToEnd();
-		int box = xml.IndexOf("Failed: Cardholder data", StringComparison.Ordinal);
-		Assert.True(box > 0, "the verdict box names the failed stage");
-		string verdictBox = xml.Substring(Math.Max(0, box - 600), 600);
-		Assert.Contains(">FAIL<", verdictBox);   // the headline right above the reason
-		Assert.DoesNotContain(">PASS<", verdictBox);
+		int heading = xml.IndexOf(">Verdict<", StringComparison.Ordinal);
+		int next = xml.IndexOf(">Terminal Details<", heading, StringComparison.Ordinal);
+		string verdictSection = xml.Substring(heading, next - heading);
+		Assert.Contains(">FAIL<", verdictSection);
+		Assert.DoesNotContain(">PASS<", verdictSection);
+		Assert.DoesNotContain("Cardholder", verdictSection);            // no reasons in the verdict section
+		Assert.DoesNotContain("NO SEPARATOR", verdictSection);
 	}
 }
 

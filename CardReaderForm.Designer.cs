@@ -19,17 +19,18 @@ namespace TLV_Parser
 		// TAC_DEFAULT (terminal action codes). 95 and 9F34 are not listed: the
 		// terminal stages compute them; add a line to force a value.
 		public const string DefaultTerminalData = "9F40=8365F200F0\r\nDF3A=0040000000\r\n9F33=20E0C8\r\n9F09=0002\r\n9F15=0000\r\n9F35=22\r\n9F1C=0000000000000000\r\nDF16=0000\r\nFLOOR=000000000000\r\nTAC_DENIAL=0010000000\r\nTAC_ONLINE=DC4004F800\r\nTAC_DEFAULT=DC4000A800";
-		private ComboBox cboReader, cboAid, cboArpc, cboScript, cboFirstAc, cboOda;
+		private ComboBox cboReader, cboAid, cboArpc, cboScript, cboFirstAc, cboOda, cboKeyProfile;
 		private Label lblOda, lblStageDetail;
-		private Button btnRefresh, btnRead, btnClear, btnToParser, btnReport, btnTransaction;
+		private Button btnRefresh, btnRead, btnClear, btnReport, btnTransaction, btnXemv;
 		private Control interfaceBar = null!;
 		private TextBox txtAmount, txtCountry, txtCurrency, txtImkAc, txtImkSmi, txtImkSmc, txtCsu, txtTerminal, txtPin;
 		private Label lblReader, lblAid, lblAmount, lblCountry, lblCurrency, lblStatus, lblImkAc, lblImkSmi, lblImkSmc, lblArpc, lblScript, lblCsu, lblTerminal, lblPin, lblFirstAc;
 		private LinkLabel lblSavedPath;
 		private RichTextBox txtTrace;
 		private ListView lvStages;
-		private Label lblVerdict;
+		private UiKit.Banner verdictBanner;
 		private ListView lvChecks;
+		private Control stageResultsWell = null!, checkResultsWell = null!;
 		private Action<int> selectResultsView = _ => { };
 		private CardFacePanel cardFace;
 		private Action<int> selectInterface;
@@ -39,7 +40,8 @@ namespace TLV_Parser
 		{
 			components = new System.ComponentModel.Container();
 			this.BackColor = UiKit.Canvas;
-			this.Font = new Font("Segoe UI", 9.75f);
+			this.Font = UiFonts.Body;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
 			this.AutoScaleMode = AutoScaleMode.Dpi;
 			this.Dock = DockStyle.Fill;
 
@@ -51,8 +53,7 @@ namespace TLV_Parser
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			split.Panel1.BackColor = UiKit.Canvas;
-			split.Panel2.BackColor = UiKit.Canvas;
+			UiKit.ThemedSplit(split);
 			split.Panel1.Padding = new Padding(0, 0, 4, 0);
 			split.Panel2.Padding = new Padding(4, 0, 0, 0);
 			split.Panel1.Controls.Add(BuildInputCard());
@@ -81,11 +82,11 @@ namespace TLV_Parser
 
 			// Reader + Refresh
 			cboReader = UiKit.Dropdown();
-			btnRefresh = UiKit.GhostButton("Refresh", 100);
+			btnRefresh = UiKit.IconButton(Glyph.Refresh, "Refresh connected smart-card readers", _tipsButtons);
 			lblReader = UiKit.FieldLabel("Reader");
 			var pick = new TableLayoutPanel { Dock = DockStyle.Top, Height = UiKit.ControlHeight, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent, Margin = new Padding(0) };
 			pick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-			pick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
+			pick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, btnRefresh.Width + Theme.S.Sm));
 			var shell = UiKit.ComboShell(cboReader); shell.Dock = DockStyle.Fill; shell.Margin = new Padding(0, 0, 8, 0);
 			btnRefresh.Dock = DockStyle.Fill; btnRefresh.Margin = new Padding(0);
 			pick.Controls.Add(shell, 0, 0);
@@ -118,7 +119,19 @@ namespace TLV_Parser
 				UiKit.FieldBlock(lblCurrency, UiKit.InputShell(txtCurrency), null)));
 
 			UiKit.AddRow(stack, UiKit.Divider());
-			UiKit.AddRow(stack, Caption("ISSUER KEYS"));
+			// Caption with the key profile picker beside it (Screens > Issuer Keys keeps the profiles).
+			cboKeyProfile = UiKit.Dropdown();
+			var keysHead = new TableLayoutPanel { Dock = DockStyle.Top, Height = 40, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent, Margin = new Padding(0, 2, 0, 4) };
+			keysHead.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+			keysHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+			keysHead.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+			var keysCaption = Caption("ISSUER KEYS");
+			keysCaption.AutoSize = false; keysCaption.Dock = DockStyle.Fill; keysCaption.TextAlign = ContentAlignment.MiddleLeft; keysCaption.Margin = new Padding(0);
+			var profileShell = UiKit.ComboShell(cboKeyProfile);
+			profileShell.Dock = DockStyle.Fill;
+			keysHead.Controls.Add(keysCaption, 0, 0);
+			keysHead.Controls.Add(profileShell, 1, 0);
+			UiKit.AddRow(stack, keysHead);
 
 			// IMK-AC | IMK-SMI | IMK-SMC
 			txtImkAc = KeyField(); txtImkSmi = KeyField(); txtImkSmc = KeyField();
@@ -165,15 +178,19 @@ namespace TLV_Parser
 				UiKit.FieldBlock(lblFirstAc, UiKit.ComboShell(cboFirstAc), null),
 				UiKit.FieldBlock(lblOda, UiKit.ComboShell(cboOda), null)));
 
-			// One row of actions
-			btnRead = UiKit.PrimaryButton("Read Card", 110);
-			btnTransaction = UiKit.PrimaryButton("Run Transaction", 150);
-			btnClear = UiKit.GhostButton("Clear", 72, UiKit.Danger);
-			btnToParser = UiKit.GhostButton("To Parser", 100);
-			btnReport = UiKit.GhostButton("Report", 92);
-			btnClear.Width = 72; btnToParser.Width = 100; btnRead.Width = 110; btnTransaction.Width = 150;
-			btnToParser.Enabled = btnReport.Enabled = false;
-			UiKit.AddRow(stack, UiKit.ButtonRow(btnRead, btnTransaction, btnClear, btnToParser, btnReport));
+			// Primary operations first; exports and reset have a separate row so labels never clip.
+			btnRead = UiKit.PrimaryButton("Read Card", 150, Glyph.Reader, "Read the card without generating an application cryptogram");
+			btnTransaction = UiKit.PrimaryButton("Run Transaction", 180, Glyph.Transaction, "Run an EMV transaction and selected tests");
+			btnXemv = UiKit.GhostButton("Save XEMV", 140, Glyph.Save, "Save the complete card image as XEMV data");
+			btnReport = UiKit.GhostButton("Create Report", 140, Glyph.Report, "Create the card report");
+			btnClear = UiKit.GhostButton("Clear Results", 130, Glyph.Clear, "Clear the card result", accent: UiKit.Danger);
+			btnReport.Enabled = btnXemv.Enabled = false;
+			var actions = UiKit.SubStack();
+			actions.Controls.Add(UiKit.ButtonGrid((btnRead, 43f), (btnTransaction, 57f)));
+			var secondaryActions = UiKit.ButtonGrid((btnXemv, 34f), (btnReport, 34f), (btnClear, 32f));
+			secondaryActions.Margin = new Padding(0, Theme.S.Sm, 0, 0);
+			actions.Controls.Add(secondaryActions);
+			UiKit.AddRow(stack, actions);
 
 			UiKit.AddRow(stack, UiKit.Divider());
 
@@ -184,12 +201,12 @@ namespace TLV_Parser
 			txtTerminal = UiKit.Field("tag=value per line, e.g. 9F33=20E0C8", maxLength: int.MaxValue);
 			txtTerminal.Multiline = true; txtTerminal.WordWrap = false; txtTerminal.AcceptsReturn = true;
 			txtTerminal.ScrollBars = ScrollBars.Vertical;
-			txtTerminal.Font = new Font("Consolas", 9f);
+			txtTerminal.Font = UiFonts.Mono;
 			txtTerminal.Text = DefaultTerminalData;
 			lblTerminal = UiKit.FieldLabel("Terminal data (tag=value per line)");
 			lblStatus = new Label
 			{
-				AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = UiKit.TextSecondary,
+				AutoSize = true, Font = UiFonts.Micro, ForeColor = UiKit.TextSecondary,
 				BackColor = Color.Transparent, Margin = new Padding(1, 6, 0, 0), MaximumSize = new Size(330, 0)
 			};
 			var right = UiKit.SubStack();
@@ -210,7 +227,7 @@ namespace TLV_Parser
 
 		private static Label Caption(string text) => new Label
 		{
-			Text = text, AutoSize = true, Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
+			Text = text, AutoSize = true, Font = UiFonts.Caption,
 			ForeColor = UiKit.LabelCaption, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 8)
 		};
 
@@ -218,7 +235,7 @@ namespace TLV_Parser
 		private static TextBox KeyField()
 		{
 			var t = UiKit.Field("32 or 48 hex", maxLength: 48);
-			t.Font = new Font("Consolas", 8.5f);
+			t.Font = UiFonts.Mono;
 			return t;
 		}
 
@@ -226,10 +243,9 @@ namespace TLV_Parser
 		private Control BuildOutputCards()
 		{
 			// Results on top: a verdict banner and one row per stage, coloured.
-			// The APDU trace takes the rest; the parsed records live on the Parser
-			// tab, one click away with "To Parser".
+			// The APDU trace takes the rest; XEMV exports the complete card image.
 			var traceCard = UiKit.OutputCard("APDU TRACE", out txtTrace);
-			txtTrace.Font = new Font("Consolas", 9.5f);
+			txtTrace.Font = UiFonts.Mono;
 			AddCopyMenu(txtTrace);
 			traceCard.Margin = new Padding(0, 8, 0, 0);
 
@@ -246,34 +262,25 @@ namespace TLV_Parser
 			var card = UiKit.Card();
 			var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Color.Transparent, Padding = new Padding(22, 14, 22, 12) };
 			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // caption
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));   // banner
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));   // view switch
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54 + Theme.S.Md));   // verdict banner
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Theme.H.Default + Theme.S.Sm));   // view switch
 			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // stage list / validation checks
 
-			layout.Controls.Add(new Label
-			{
-				Text = "RESULTS", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-				ForeColor = UiKit.LabelCaption, TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent
-			}, 0, 0);
+			layout.Controls.Add(UiKit.SectionCaption("Results"), 0, 0);
 
-			lblVerdict = new Label
-			{
-				Dock = DockStyle.Fill, Text = "No card read yet", TextAlign = ContentAlignment.MiddleLeft,
-				Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold), ForeColor = UiKit.TextSecondary,
-				BackColor = UiKit.DisabledBg, Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 0, 8)
-			};
-			layout.Controls.Add(lblVerdict, 0, 1);
+			verdictBanner = new UiKit.Banner { Dock = DockStyle.Fill };
+			verdictBanner.Set(Theme.Status.Idle, "No card read yet", "Read a card to see the transaction flow and checks.");
+			layout.Controls.Add(verdictBanner, 0, 1);
 
 			// Transaction flow (the stages) or the validation checks a PVT run makes.
 			var views = UiKit.Segmented(new[] { "Transaction flow", "Validation checks" }, ShowResultsView, out selectResultsView);
-			views.Margin = new Padding(0, 0, 0, 6);
+			views.Margin = new Padding(0, 0, 0, Theme.S.Sm);
 			layout.Controls.Add(views, 0, 2);
 
 			lvStages = new ListView
 			{
-				Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false,
-				MultiSelect = false, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 9.5f),
-				BackColor = Color.White, HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true, OwnerDraw = true
+				Dock = DockStyle.Fill, View = View.Details, HideSelection = false,
+				MultiSelect = false, HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true
 			};
 			lvStages.Columns.Add("Stage", 250);
 			lvStages.Columns.Add("Status", 96);
@@ -281,9 +288,8 @@ namespace TLV_Parser
 			lvStages.Resize += (s, e) => { try { lvStages.Columns[2].Width = Math.Max(200, lvStages.ClientSize.Width - lvStages.Columns[0].Width - lvStages.Columns[1].Width - 4); } catch { } };
 			lvChecks = new ListView
 			{
-				Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, Visible = false,
-				MultiSelect = false, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 9.5f),
-				BackColor = Color.White, HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true, OwnerDraw = true
+				Dock = DockStyle.Fill, View = View.Details, HideSelection = false,
+				MultiSelect = false, HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true
 			};
 			lvChecks.Columns.Add("Check", 230);
 			lvChecks.Columns.Add("Group", 150);
@@ -291,22 +297,28 @@ namespace TLV_Parser
 			lvChecks.Columns.Add("Result", 900);
 			lvChecks.Resize += (s, e) => { try { lvChecks.Columns[3].Width = Math.Max(200, lvChecks.ClientSize.Width - lvChecks.Columns[0].Width - lvChecks.Columns[1].Width - lvChecks.Columns[2].Width - 4); } catch { } };
 			StyleStageList();
-			var listWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(1), Margin = new Padding(0) };
-			listWrap.Paint += (s, e) => { using var p = new Pen(UiKit.BorderInput, 1); e.Graphics.DrawRectangle(p, 0, 0, listWrap.Width - 1, listWrap.Height - 1); };
-			listWrap.Controls.Add(lvStages);
-			listWrap.Controls.Add(lvChecks);
+			var listWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0) };
+			stageResultsWell = UiKit.Sunken(lvStages, 1);
+			checkResultsWell = UiKit.Sunken(lvChecks, 1);
+			checkResultsWell.Visible = false;
+			listWrap.Controls.Add(stageResultsWell);
+			listWrap.Controls.Add(checkResultsWell);
+			stageResultsWell.BringToFront();
 			layout.Controls.Add(listWrap, 0, 3);
 
 			// The full result of the selected row, since a row can only show one line.
 			layout.RowCount = 5;
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));   // room for a check's findings, one per line
 			lblStageDetail = new Label
 			{
-				Dock = DockStyle.Fill, AutoSize = false, Font = new Font("Segoe UI", 9.25f), ForeColor = UiKit.TextPrimary,
-				BackColor = Color.Transparent, TextAlign = ContentAlignment.TopLeft, Padding = new Padding(2, 6, 2, 0),
+				Dock = DockStyle.Fill, AutoSize = false, Font = UiFonts.Body, ForeColor = Theme.P.Ink,
+				BackColor = Theme.P.SurfaceSunken, TextAlign = ContentAlignment.TopLeft, Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Sm),
 				Text = "Select a stage to read its full result; the APDU trace jumps to it."
 			};
-			layout.Controls.Add(lblStageDetail, 0, 4);
+			var detailWell = UiKit.Sunken(lblStageDetail, 0);
+			detailWell.Margin = new Padding(0, Theme.S.Sm, 0, 0);
+			UiKit.Themed(lblStageDetail, _ => ApplyDetailTheme());
+			layout.Controls.Add(detailWell, 0, 4);
 			card.Controls.Add(layout);
 			return card;
 		}

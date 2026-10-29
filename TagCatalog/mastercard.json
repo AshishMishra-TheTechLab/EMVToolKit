@@ -1,5 +1,11 @@
 {
+  "kernel": "02",
   "_note": "MasterCard M/Chip Advance proprietary tags. Migrated from the previous built-in dictionary (which applied these names to every scheme).",
+  "aids": ["A0000000041010", "A0000000043060", "A0000000046000", "A0000000042203"],
+  "iad": {"prefixes": [], "lengths": [18, 32]},
+  "getData": ["9F6E", "9F7E"],
+  "required": {"contact": ["9F07", "9F08", "8E", "9F0D", "9F0E", "9F0F"], "contactless": ["57", "5A", "5F24", "8C", "8D"]},
+  "recommended": {"contact": ["5F28", "9F42", "5F34"], "contactless": ["8E", "5F34", "9F07"]},
   "tags": [
     { "tag": "9F14", "name": "Counter 1 Lower Limit" },
     { "tag": "9F23", "name": "Counter 1 Upper Limit" },
@@ -68,6 +74,9 @@
     { "tag": "DF30", "name": "Interface Enabling Switch" },
     { "tag": "DF34", "name": "AC Session Key Counter Limit (Contactless)" },
     { "tag": "DF36", "name": "PIN Decipherments Error Counter Limit" },
+    { "tag": "DF02", "name": "Security Limits Status (Contact)" },
+    { "tag": "DF35", "name": "Security Limits Status (Contactless)" },
+    { "tag": "DF37", "name": "Security Limits Status Common" },
     { "tag": "DF3C", "name": "CVR Issuer Discretionary Data (Contact)" },
     { "tag": "DF3D", "name": "CVR Issuer Discretionary Data (Contactless)" },
     { "tag": "DF3E", "name": "Interface Identifier" },

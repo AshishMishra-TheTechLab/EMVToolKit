@@ -8,6 +8,7 @@ namespace TLV_Parser
 	{
 		public string ModulusHex = "";
 		public string ExponentHex = "03";
+		public string Expiry = "";   // MMYY, for a CA key whose expiry is known (published by the scheme); empty otherwise
 		public int Bytes => ModulusHex.Length / 2;
 	}
 
@@ -267,12 +268,15 @@ namespace TLV_Parser
 
 			string embedded = rec.Substring(rec.Length - 42, 40);
 			string expected = HexUtil.Sha1(rec.Substring(2, (nic - 22) * 2) + unHex8);
-			c.Lines.Add($"Hash expected  {expected}");
-			c.Lines.Add($"Hash embedded  {embedded}");
+			c.Lines.Add($"SDAD envelope hash expected  {expected}");
+			c.Lines.Add($"SDAD envelope hash embedded  {embedded}");
 			bool hashOk = expected.Equals(embedded, StringComparison.OrdinalIgnoreCase);
+			c.Lines.Add(hashOk ? "SDAD envelope hash matched" : "! SDAD envelope hash MISMATCH");
 			if (!hashOk) c.Problems.Add("Hash inside the SDAD does not match: wrong ICC key or unpredictable number, or the signature was not made over this data.");
 			bool tdOk = c.HashCode.Equals(expectedHashCode, StringComparison.OrdinalIgnoreCase);
-			c.Lines.Add($"Transaction data hash code {(tdOk ? "matched" : "expected " + expectedHashCode + " — MISMATCH")}");
+			c.Lines.Add(tdOk
+				? "Transaction data hash code matched"
+				: $"! CDA transaction-data hash MISMATCH: signed {c.HashCode}, terminal calculated {expectedHashCode}");
 			if (!tdOk) c.Problems.Add("The transaction data hash code does not cover the PDOL, CDOL and response data the terminal sent and received.");
 			c.Verified = hashOk && tdOk;
 			return c;
@@ -282,13 +286,17 @@ namespace TLV_Parser
 		// (Book 2 §6.5.2). Same envelope as CDA's, but the ICC dynamic data is
 		// only LDN || ICC dynamic number, and the hash runs over the recovered
 		// fields followed by the DDOL data the terminal sent.
-		public static SdadCheck VerifyDda(RsaPublicKey icc, string sdad, string ddolDataHex)
+		// fDDA: the same envelope; UnionPay qUICS marks it with format 95
+		// instead of 05 (the hash proves the signature either way).
+		public static SdadCheck VerifyDda(RsaPublicKey icc, string sdad, string ddolDataHex, bool fdda = false)
 		{
 			var c = new SdadCheck();
 			if (sdad.Length != icc.ModulusHex.Length) { c.Problems.Add($"Signature is {sdad.Length / 2} bytes but the ICC key is {icc.Bytes} bytes."); return c; }
 			string rec = Recover(sdad, icc);
 			c.Lines.Add($"Recovered with ICC key ({icc.Bytes * 8}-bit): header {rec.Substring(0, 2)}, format {rec.Substring(2, 2)}, trailer {rec.Substring(rec.Length - 2)}");
-			if (!rec.StartsWith("6A05", StringComparison.OrdinalIgnoreCase) || !rec.EndsWith("BC", StringComparison.OrdinalIgnoreCase)) { c.Problems.Add("Not signed dynamic application data (expected 6A, format 05, trailer BC)."); return c; }
+			bool formatOk = rec.StartsWith("6A05", StringComparison.OrdinalIgnoreCase) || fdda && rec.StartsWith("6A95", StringComparison.OrdinalIgnoreCase);
+			if (!formatOk || !rec.EndsWith("BC", StringComparison.OrdinalIgnoreCase)) { c.Problems.Add($"Not signed dynamic application data (expected 6A, format 05{(fdda ? " or 95 (UnionPay qUICS)" : "")}, trailer BC)."); return c; }
+			if (rec.Substring(2, 2) == "95") c.Lines.Add("Format 95: UnionPay qUICS fDDA signed dynamic data");
 			int ldd = Convert.ToInt32(rec.Substring(6, 2), 16), nic = icc.Bytes;
 			if (ldd < 1 || ldd > nic - 25) { c.Problems.Add($"ICC dynamic data length {ldd} does not fit the key."); return c; }
 			string dyn = rec.Substring(8, ldd * 2);
@@ -304,11 +312,11 @@ namespace TLV_Parser
 			return c;
 		}
 
-		public static string BuildDda(string iccModulus, string iccPrivateExp, string iccDynamicNumber, string ddolDataHex)
+		public static string BuildDda(string iccModulus, string iccPrivateExp, string iccDynamicNumber, string ddolDataHex, string format = "05")
 		{
 			int nic = iccModulus.Length / 2;
 			string dyn = (iccDynamicNumber.Length / 2).ToString("X2") + iccDynamicNumber;
-			string body = "05" + "01" + (dyn.Length / 2).ToString("X2") + dyn + new string('B', (nic - dyn.Length / 2 - 25) * 2);
+			string body = format + "01" + (dyn.Length / 2).ToString("X2") + dyn + new string('B', (nic - dyn.Length / 2 - 25) * 2);
 			return Sign("6A" + body + HexUtil.Sha1(body + ddolDataHex) + "BC", iccModulus, iccPrivateExp);
 		}
 

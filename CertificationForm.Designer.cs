@@ -42,7 +42,8 @@ namespace TLV_Parser
 			tips = new ToolTip(components);
 
 			this.BackColor = UiKit.Canvas;
-			this.Font = new Font("Segoe UI", 9.75f);
+			this.Font = UiFonts.Body;
+			UiKit.Themed(this, c => c.BackColor = Theme.P.Canvas);
 			this.AutoScaleMode = AutoScaleMode.Dpi;
 			this.Dock = DockStyle.Fill;
 
@@ -54,8 +55,7 @@ namespace TLV_Parser
 				SplitterWidth = 8,
 				BorderStyle = BorderStyle.None
 			};
-			split.Panel1.BackColor = UiKit.Canvas;
-			split.Panel2.BackColor = UiKit.Canvas;
+			UiKit.ThemedSplit(split);
 			split.Panel1.Padding = new Padding(0, 0, 4, 0);
 			split.Panel2.Padding = new Padding(4, 0, 0, 0);
 			split.Panel1.Controls.Add(BuildInputCard());
@@ -84,7 +84,7 @@ namespace TLV_Parser
 				"Check prepared card data against the scheme test pack.");
 
 			// Prepared EMV data: multi-line box + Browse
-			txtData = UiKit.Field("Paste the full XEMV / XPSE / PPSE output…", maxLength: int.MaxValue);
+			txtData = UiKit.Field("Paste the full XEMV / XPSE / PPSE output, or browse an ALU…", maxLength: int.MaxValue);
 			txtData.Multiline = true;
 			txtData.WordWrap = true;
 			txtData.ScrollBars = ScrollBars.Vertical;
@@ -102,7 +102,7 @@ namespace TLV_Parser
 			dataShell.Dock = DockStyle.Fill;
 			// Browse and CA keys… stacked beside the data box. The CA key itself is
 			// never typed: it is looked up by RID and CA index (8F) in the dictionary.
-			btnCaKeys = UiKit.GhostButton("CA keys…", 100);
+			btnCaKeys = UiKit.GhostButton("CA keys…", 112, Glyph.CaKeys, "Manage certification authority public keys");
 			var side = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(8, 0, 0, 0) };
 			btnCaKeys.Dock = DockStyle.Top;
 			btnCaKeys.Margin = new Padding(0);
@@ -114,8 +114,8 @@ namespace TLV_Parser
 			side.Controls.Add(btnBrowseData);
 			dataRow.Controls.Add(dataShell, 0, 0);
 			dataRow.Controls.Add(side, 1, 0);
-			UiKit.AddRow(stack, UiKit.FieldBlock(UiKit.FieldLabel("Prepared EMV data"), dataRow,
-				"Scheme is detected from the AID. The CA key comes from the dictionary by RID and CA index (8F)."));
+			UiKit.AddRow(stack, UiKit.FieldBlock(UiKit.FieldLabel("Prepared EMV data or ALU"), dataRow,
+				"XEMV text or a MULTOS ALU (.alu). Scheme is detected from the AID. The CA key comes from the dictionary by RID and CA index (8F)."));
 
 			// Issuer master keys and CVK, typed, pre-filled with the shared test values.
 			// SMI / SMC default to AC when emptied. The cryptogram method follows the scheme.
@@ -132,11 +132,11 @@ namespace TLV_Parser
 				UiKit.FieldBlock(UiKit.FieldLabel("IMK-SMC"), UiKit.InputShell(txtImkSmc), "K-03"),
 				UiKit.FieldBlock(UiKit.FieldLabel("CVK"), UiKit.InputShell(txtCvk), "K-04, track 2 iCVV")));
 
-			// Where the CVC / iCVV sits in the track 2 discretionary data (1-based).
+			// Where the CVC / iCVV sits in the track 2 discretionary data (0-based: 0 = first digit).
 			// Empty: K-04 searches the discretionary data and reports the offset.
-			txtCvcOffset = UiKit.Field("blank = search", maxLength: 2);
+			txtCvcOffset = UiKit.Field("0 = first digit; blank = search", maxLength: 2);
 			UiKit.AddRow(stack, UiKit.TwoColumns(
-				UiKit.FieldBlock(UiKit.FieldLabel("CVC offset in discretionary data"), UiKit.InputShell(txtCvcOffset), null),
+				UiKit.FieldBlock(UiKit.FieldLabel("CVC offset in discretionary data (from 0)"), UiKit.InputShell(txtCvcOffset), null),
 				new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Color.Transparent }));
 
 			// Run mode: only static checks exist yet, so the choice is not shown.
@@ -146,18 +146,15 @@ namespace TLV_Parser
 			cboRunMode.SelectedIndex = 0;
 
 			UiKit.AddRow(stack, UiKit.Divider());
-			btnRun    = UiKit.PrimaryButton("Run checks", 130);
-			btnReport = UiKit.GhostButton("Report…", 110);
-			btnClear  = UiKit.GhostButton("Clear", 90, UiKit.Danger);
+			btnRun    = UiKit.PrimaryButton("Run checks", 140, Glyph.Check, "Run all certification checks");
+			btnReport = UiKit.GhostButton("Report…", 120, Glyph.Report, "Create the certification report");
+			btnClear  = UiKit.GhostButton("Clear", 96, Glyph.Clear, "Clear certification results", accent: UiKit.Danger);
 			UiKit.AddRow(stack, UiKit.ButtonGrid((btnRun, 42f), (btnReport, 33f), (btnClear, 25f)));
 
 			// Card image: drawn like the plastic
-			var cap = new Label
-			{
-				Text = "CARD IMAGE", AutoSize = true,
-				Font = new Font("Segoe UI", 8.75f, FontStyle.Bold), ForeColor = UiKit.LabelCaption,
-				Margin = new Padding(0, 18, 0, 8)
-			};
+			var cap = UiKit.SectionCaption("Card image");
+			cap.AutoSize = true;
+			cap.Margin = new Padding(0, Theme.S.Lg, 0, Theme.S.Sm);
 			UiKit.AddRow(stack, cap);
 			cardFace = new CardFacePanel();
 			UiKit.AddRow(stack, cardFace);
@@ -168,41 +165,41 @@ namespace TLV_Parser
 		// ── RIGHT: results ──────────────────────────────────────────────
 		private Control BuildResultsCard()
 		{
-			var card = UiKit.Card();
+			var card = UiKit.SectionCard("Results", out var body);
+			body.Padding = new Padding(Theme.S.Md, Theme.S.Sm, Theme.S.Md, Theme.S.Md);
 			var layout = new TableLayoutPanel
 			{
 				Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6,
-				BackColor = Color.Transparent, Padding = new Padding(22, 14, 22, 14)
+				BackColor = Color.Transparent
 			};
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // caption
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));   // tiles
+			layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));    // caption now lives in the card header
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));   // tiles
 			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));   // bar
-			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));   // filters
+			layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));   // filters
 			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 58));    // list
 			layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));    // detail
-
-			layout.Controls.Add(new Label
-			{
-				Text = "RESULTS", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-				ForeColor = UiKit.LabelCaption, TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent
-			}, 0, 0);
 
 			// Tiles
 			var tiles = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 6) };
 			for (int i = 0; i < 4; i++) tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
 			tiles.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // without this the row auto-sizes to the panels' default 100px and clips
-			tilePass = Tile("PASSED", Color.FromArgb(20, 110, 50), out var tp);
-			tileFail = Tile("FAILED", Color.FromArgb(160, 30, 30), out var tf);
-			tileWarn = Tile("WARNINGS", Color.FromArgb(130, 80, 0), out var tw);
-			tileSkip = Tile("NOT RUN", Color.FromArgb(91, 101, 119), out var ts);
+			tilePass = Tile("Passed",   Theme.Status.Pass, out var tp);
+			tileFail = Tile("Failed",   Theme.Status.Fail, out var tf);
+			tileWarn = Tile("Warnings", Theme.Status.Warn, out var tw);
+			tileSkip = Tile("Not run",  Theme.Status.Idle, out var ts);
 			tiles.Controls.Add(tp, 0, 0); tiles.Controls.Add(tf, 1, 0); tiles.Controls.Add(tw, 2, 0); tiles.Controls.Add(ts, 3, 0);
 			layout.Controls.Add(tiles, 0, 1);
 
 			// Progress bar (three coloured segments)
-			var bar = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(232, 236, 242), Margin = new Padding(0, 4, 0, 6), Height = 6 };
-			barPass = new Panel { Dock = DockStyle.Left, Width = 0, BackColor = Color.FromArgb(47, 165, 98) };
-			barFail = new Panel { Dock = DockStyle.Left, Width = 0, BackColor = Color.FromArgb(208, 74, 74) };
-			barWarn = new Panel { Dock = DockStyle.Left, Width = 0, BackColor = Color.FromArgb(228, 177, 62) };
+			var bar = new Panel { Dock = DockStyle.Fill, BackColor = Theme.P.IdleBg, Margin = new Padding(0, 4, 0, 6), Height = 6 };
+			UiKit.Themed(bar, c => c.BackColor = Theme.P.IdleBg);
+			barPass = new Panel { Dock = DockStyle.Left, Width = 0, BackColor = Theme.P.PassBar };
+			barFail = new Panel { Dock = DockStyle.Left, Width = 0, BackColor = Theme.P.FailBar };
+			barWarn = new Panel { Dock = DockStyle.Left, Width = 0, BackColor = Theme.P.WarnBar };
+			UiKit.Themed(barPass, c => c.BackColor = Theme.P.PassBar);
+			UiKit.Themed(barFail, c => c.BackColor = Theme.P.FailBar);
+			UiKit.Themed(barWarn, c => c.BackColor = Theme.P.WarnBar);
 			bar.Controls.Add(barWarn); bar.Controls.Add(barFail); bar.Controls.Add(barPass);
 			var barWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(0, 6, 0, 6) };
 			barWrap.Controls.Add(bar);
@@ -211,7 +208,7 @@ namespace TLV_Parser
 			// Filters
 			var filters = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, WrapContents = false, Margin = new Padding(0) };
 			chipAll = Chip("All"); chipFailed = Chip("Failed only");
-			lblCount = new Label { AutoSize = true, ForeColor = UiKit.TextSecondary, Font = new Font("Segoe UI", 9f), Margin = new Padding(12, 7, 0, 0) };
+			lblCount = new Label { AutoSize = true, ForeColor = UiKit.TextSecondary, Font = UiFonts.Micro, Margin = new Padding(Theme.S.Md, 9, 0, 0) };
 			filters.Controls.Add(chipAll); filters.Controls.Add(chipFailed); filters.Controls.Add(lblCount);
 			// Clears the results only; the inputs on the left stay as they are.
 			btnClearResults = Chip("Clear results");
@@ -226,76 +223,94 @@ namespace TLV_Parser
 			// Check list
 			lvResults = new ListView
 			{
-				Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false,
-				MultiSelect = false, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 9.5f),
-				BackColor = UiKit.InputBg, ShowGroups = true, HeaderStyle = ColumnHeaderStyle.Nonclickable
+				Dock = DockStyle.Fill, View = View.Details, HideSelection = false,
+				MultiSelect = false, ShowGroups = true, HeaderStyle = ColumnHeaderStyle.Nonclickable
 			};
 			lvResults.Columns.Add("Id", 70);
 			lvResults.Columns.Add("Check", 330);
-			lvResults.Columns.Add("Status", 80);
+			lvResults.Columns.Add("Status", 90);
 			lvResults.Columns.Add("Summary", 420);
-			var listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, 8), BackColor = Color.Transparent };
-			listWrap.Controls.Add(lvResults);
+			UiKit.StyleList(lvResults, 2,
+				item => item.Tag is CheckResult r ? Semantic(r.Status) : Theme.Status.Idle,
+				cellColor: (item, column) =>
+					column == 3 && item.Tag is CheckResult { Status: CheckStatus.Fail } ? Theme.Fg(Theme.Status.Fail) : null);
+			var listWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, Theme.S.Sm), BackColor = Color.Transparent };
+			listWrap.Controls.Add(UiKit.Sunken(lvResults, 1));
 			layout.Controls.Add(listWrap, 0, 4);
 
-			// Detail
-			var detail = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = UiKit.InputBg, Margin = new Padding(0) };
+			// Detail: header line with a status pill, then the evidence.
+			var detail = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Color.Transparent, Margin = new Padding(0) };
 			detail.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
 			detail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-			var head = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12, 0, 12, 0) };
-			lblDetailTitle = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI Semibold", 9.75f, FontStyle.Bold), ForeColor = UiKit.TextPrimary, Text = "Select a check to see its evidence" };
-			lblDetailStatus = new Label { Dock = DockStyle.Right, AutoSize = false, Width = 90, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold) };
+			var head = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(Theme.S.Xs, 0, Theme.S.Xs, 0) };
+			lblDetailTitle = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = UiFonts.BodyStrong, ForeColor = UiKit.TextPrimary, Text = "Select a check to see its evidence" };
+			lblDetailStatus = new Label { Dock = DockStyle.Right, AutoSize = false, Width = 92, TextAlign = ContentAlignment.MiddleCenter, Font = UiFonts.MicroStrong, BackColor = Color.Transparent };
+			UiKit.Themed(lblDetailTitle, c => c.ForeColor = Theme.P.Ink);
+			// The pill is painted so it follows the theme and keeps the rounded shape.
+			lblDetailStatus.Paint += (s, e) =>
+			{
+				if (lblDetailStatus.Tag is Theme.Status st && lblDetailStatus.Text.Length > 0)
+					UiKit.DrawPill(e.Graphics, lblDetailStatus.ClientRectangle, lblDetailStatus.Text, st, lblDetailStatus.Font);
+			};
 			head.Controls.Add(lblDetailTitle); head.Controls.Add(lblDetailStatus);
 			txtDetail = new RichTextBox
 			{
-				Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9.75f),
-				BackColor = UiKit.InputBg, ForeColor = UiKit.TextPrimary, WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both, DetectUrls = false
+				Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, Font = UiFonts.Mono,
+				BackColor = Theme.P.SurfaceSunken, ForeColor = UiKit.TextPrimary, WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both, DetectUrls = false
 			};
-			var detailInner = new Panel { Dock = DockStyle.Fill, BackColor = UiKit.InputBg, Padding = new Padding(12, 8, 12, 8) };
-			detailInner.Controls.Add(txtDetail);
+			// No ForeColor: on a RichTextBox it recolours every character; the detail is redrawn instead.
+			UiKit.Themed(txtDetail, c => { c.BackColor = Theme.P.SurfaceSunken; ShowSelected(); });
 			detail.Controls.Add(head, 0, 0);
-			detail.Controls.Add(detailInner, 0, 1);
-			var detailWrap = new Panel { Dock = DockStyle.Fill, BackColor = UiKit.BorderSubtle, Padding = new Padding(1) };
-			detailWrap.Controls.Add(detail);
-			layout.Controls.Add(detailWrap, 0, 5);
+			detail.Controls.Add(UiKit.Sunken(txtDetail, Theme.S.Sm), 0, 1);
+			layout.Controls.Add(detail, 0, 5);
 
-			card.Controls.Add(layout);
+			body.Controls.Add(layout);
 			return card;
 		}
 
-		private static Label Tile(string caption, Color numberColor, out Panel tile)
+		private static Label Tile(string caption, Theme.Status status, out Panel tile)
 		{
-			// A white tile with a coloured accent stripe on the left, the count in
-			// large type and the caption under it. Sized so nothing clips at 125% DPI.
-			tile = new Panel { Dock = DockStyle.Fill, Height = 60, BackColor = Color.White, Margin = new Padding(0, 0, 10, 0), Padding = new Padding(14, 6, 10, 6) };
-			var t = tile;
-			t.Paint += (s, e) =>
-			{
-				using var pen = new Pen(UiKit.BorderSubtle, 1);
-				e.Graphics.DrawRectangle(pen, 0, 0, t.Width - 1, t.Height - 1);
-				using var accent = new SolidBrush(numberColor);
-				e.Graphics.FillRectangle(accent, 1, 1, 4, t.Height - 2);
-			};
-			var c = new Label { Dock = DockStyle.Fill, Text = caption, Font = new Font("Segoe UI Semibold", 8f, FontStyle.Bold), ForeColor = UiKit.TextSecondary, TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0) };
-			var n = new Label { Dock = DockStyle.Fill, Text = "0", Font = new Font("Segoe UI Semibold", 19f, FontStyle.Bold), ForeColor = numberColor, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0) };
-			// Two explicit rows: the count takes the space, the caption keeps 18px.
-			var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Color.Transparent, Margin = new Padding(0) };
-			grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-			grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
-			grid.Controls.Add(n, 0, 0);
-			grid.Controls.Add(c, 0, 1);
-			tile.Controls.Add(grid);
-			return n;
+			tile = UiKit.MetricTile(caption, status, out var value, out _);
+			tile.Margin = new Padding(0, 0, Theme.S.Sm, 0);
+			var number = value;
+			UiKit.Themed(value, c => c.ForeColor = Theme.Bar(status));
+			return number;
 		}
 
+		// Filter pill. The toggle state is driven by CertificationForm, so this
+		// only supplies the look and leaves Click to the caller.
 		private static Button Chip(string text)
 		{
 			var b = new Button
 			{
-				Text = text, AutoSize = true, Height = 26, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = UiKit.Primary,
-				Font = new Font("Segoe UI Semibold", 8.75f, FontStyle.Bold), Margin = new Padding(0, 3, 6, 0), Cursor = Cursors.Hand, Padding = new Padding(4, 0, 4, 0)
+				Text = text, AutoSize = false, Height = 28, FlatStyle = FlatStyle.Flat,
+				Font = UiFonts.MicroStrong, Margin = new Padding(0, 3, Theme.S.Sm, 0),
+				Cursor = Cursors.Hand, UseVisualStyleBackColor = false
 			};
-			b.FlatAppearance.BorderColor = UiKit.BorderInput;
+			b.FlatAppearance.BorderSize = 0;
+			b.Width = TextRenderer.MeasureText(text, b.Font).Width + Theme.S.Xl;
+
+			bool hover = false;
+			b.MouseEnter += (s, e) => { hover = true; b.Invalidate(); };
+			b.MouseLeave += (s, e) => { hover = false; b.Invalidate(); };
+			UiKit.Themed(b, c => c.Invalidate());
+			b.Paint += (s, e) =>
+			{
+				var g = e.Graphics;
+				g.Clear(UiKit.EffectiveBack(b));
+				g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+				g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+				// CertificationForm marks the active filter by setting ForeColor.
+				bool on = b.Tag as string == "on";
+				var tint = b.ForeColor == Theme.P.FailBar ? Theme.P.FailBar : Theme.P.Accent;
+				var rect = new Rectangle(0, 0, b.Width - 1, b.Height - 1);
+				using var path = UiKit.Rounded(rect, rect.Height / 2);
+				using (var br = new SolidBrush(on ? tint : hover ? UiKit.HoverFill : Theme.P.Surface)) g.FillPath(br, path);
+				if (!on) using (var p = new Pen(hover ? tint : Theme.P.LineStrong, 1)) g.DrawPath(p, path);
+				TextRenderer.DrawText(g, b.Text, b.Font, b.ClientRectangle,
+					on ? (Theme.IsDark ? Theme.P.Canvas : Color.White) : tint,
+					TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+			};
 			return b;
 		}
 	}

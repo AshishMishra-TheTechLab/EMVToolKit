@@ -7,8 +7,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <RunPostBuildEvent>Always</RunPostBuildEvent>
-    <AssemblyTitle>EMV TLV Parser</AssemblyTitle>
-    <Product>EMV TLV Parser</Product>
+    <AssemblyTitle>EMV Toolkit</AssemblyTitle>
+    <Product>EMV Toolkit</Product>
+
+    <!-- Stated rather than left to the SDK default, so the layouts are scaled
+         per monitor and the absolute sizes in the screens stay correct. -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
 
     <!-- Auto-incrementing four-part version: 1.Minor.Build.Revision
          Build    = days since 2020-01-01 (fits in UInt16 until ~year 2199)
@@ -32,6 +37,10 @@
     <Compile Remove="TextComparer - Copy.cs" />
     <Compile Remove="TLV_Parser.Tests\**" />
     <None Remove="TLV_Parser.Tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PdfPig" Version="0.1.9" />
   </ItemGroup>
 
   <ItemGroup>

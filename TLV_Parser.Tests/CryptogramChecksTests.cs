@@ -205,17 +205,17 @@ public class CvcOffsetTests
 	[Fact]
 	public void The_given_CVC_offset_is_used()
 	{
-		var r = K04("3121000012345", $"CVK = {VisaTestCvk}\nCVC_OFFSET = 1");
+		var r = K04("3121000012345", $"CVK = {VisaTestCvk}\nCVC_OFFSET = 0");
 		Assert.Equal(CheckStatus.Pass, r.Status);
-		Assert.Contains("offset 1", r.Summary);
+		Assert.Contains("offset 0", r.Summary);
 	}
 
 	[Fact]
 	public void A_wrong_offset_fails_and_names_the_field_it_looked_at()
 	{
-		var r = K04("3121000012345", $"CVK = {VisaTestCvk}\nCVC_OFFSET = 6");
+		var r = K04("3121000012345", $"CVK = {VisaTestCvk}\nCVC_OFFSET = 5");
 		Assert.Equal(CheckStatus.Fail, r.Status);
-		Assert.Contains("offset 6 (000)", r.Summary);
+		Assert.Contains("offset 5 (000)", r.Summary);
 	}
 
 	[Fact]
@@ -223,7 +223,7 @@ public class CvcOffsetTests
 	{
 		var r = K04("1000031200000", $"CVK = {VisaTestCvk}");
 		Assert.Equal(CheckStatus.Pass, r.Status);
-		Assert.Contains("offset 6", r.Summary);
+		Assert.Contains("offset 5", r.Summary);
 		Assert.Contains("found by search", r.Summary);
 	}
 
@@ -233,7 +233,7 @@ public class CvcOffsetTests
 		var p = new EmvTlvParser { Catalog = TagCatalog.Load(Path.Combine(AppContext.BaseDirectory, "TagCatalog"), Path.Combine(AppContext.BaseDirectory, "schemes.json")) };
 		var parsed = p.ParseEmvData(Perso("1000031200000"));
 		string text = p.FormatOutput(parsed);
-		Assert.Contains("Separator: D, Expiry: 12/30 (MM/YY), Service Code: 201, Discretionary Data: 1000031200000, Padding: F", text);
+		Assert.Contains("Separator: D, Expiry: 12/30 (MM/YY), Service Code: 201 (international interchange, use the chip where possible; normal authorisation; no restrictions), Discretionary Data: 1000031200000, Padding: F", text);
 		Assert.DoesNotContain("PVKI", text);
 	}
 }

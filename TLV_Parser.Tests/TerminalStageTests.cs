@@ -98,7 +98,7 @@ public class TerminalStageTests
 			if (a.StartsWith("8424") || a.StartsWith("8418"))
 			{
 				string header = a.Substring(0, 10), mac = a.Substring(10);
-				return EmvCrypto.Mac(EmvCrypto.SessionKeyForScript(_udkSmi, _lastArqc), _atc.ToString("X4") + _lastArqc + header, true, 8) == mac ? "9000" : "6982";
+				return EmvCrypto.Mac(EmvCrypto.SessionKeyForScript(_udkSmi, _lastArqc), header + _atc.ToString("X4") + _lastArqc, true, 8) == mac ? "9000" : "6982";
 			}
 			return "6A82";
 		}
@@ -181,6 +181,102 @@ public class TerminalStageTests
 		Assert.Contains("none typed", cvm.Summary);
 		Assert.DoesNotContain(card.Received, a => a.StartsWith("0020"));
 		Assert.Contains(EmvCardReader.TvrText(t.Read.Tvr), b => b == "PIN not entered");
+	}
+
+	[Fact]
+	public void When_the_CVM_wants_an_offline_PIN_and_none_was_typed_the_operator_is_asked()
+	{
+		var card = new Card();
+		var opt = Opts(card);
+		(bool Enciphered, string? Tries)? asked = null;
+		opt.AskPin = (enciphered, tries) => { asked = (enciphered, tries); return "1234"; };
+		var t = LiveTransaction.Run(card, opt, Keys());
+		Assert.NotNull(asked);
+		Assert.False(asked!.Value.Enciphered);                                  // plaintext offline PIN rule
+		Assert.Contains(card.Received, a => a.StartsWith("0020008008241234"));   // the PIN given is verified
+		Assert.Equal(StageStatus.Pass, Stage(t, "Cardholder verification").Status);
+		Assert.Contains(t.Read.Trace, l => l.Contains("PIN entered by the operator (not shown)"));
+	}
+
+	[Fact]
+	public void The_PIN_never_reaches_the_trace_the_stage_evidence_or_the_report()
+	{
+		var card = new Card();
+		var opt = Opts(card);
+		opt.AskPin = (_, _) => "1234";
+		var t = LiveTransaction.Run(card, opt, Keys());
+		Assert.Contains(card.Received, a => a.StartsWith("0020008008241234"));   // the card still gets the real PIN
+
+		Assert.Contains(t.Read.Trace, l => l.Contains("002000800824****FFFFFFFFFF"));   // length and padding stay visible
+		Assert.DoesNotContain(t.Read.Trace, l => l.Contains("241234"));
+		Assert.DoesNotContain(t.Read.Stages.SelectMany(s => s.Evidence), l => l.Contains("241234"));
+
+		using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(TransactionReport.Build(t.Read, t, "x", opt, Keys())));
+		using var reader = new StreamReader(zip.GetEntry("word/document.xml")!.Open());
+		Assert.DoesNotContain("241234", reader.ReadToEnd());
+	}
+
+	[Theory]
+	[InlineData("0020008008241234FFFFFFFFFF", "002000800824****FFFFFFFFFF")]
+	[InlineData("00200080082C123456789012FF", "00200080082C************FF")]
+	[InlineData("0020008800801122", "0020008800801122")]                      // enciphered PIN: already protected
+	[InlineData("80CA9F1700", "80CA9F1700")]
+	public void Only_the_digits_of_a_plaintext_VERIFY_are_masked(string apdu, string shown)
+		=> Assert.Equal(shown, EmvCardReader.MaskPlaintextPin(apdu));
+
+	[Fact]
+	public void A_prompted_PIN_is_kept_for_the_next_pass_only_after_the_card_accepts_it()
+	{
+		string? kept = null;
+		var wrong = new Card();
+		var opt = Opts(wrong);
+		opt.AskPin = (_, _) => "9999";
+		opt.PinAccepted = pin => kept = pin;
+		LiveTransaction.Run(wrong, opt, Keys());
+		Assert.Null(kept);                                                       // rejected: asked again on the other interface
+
+		var right = new Card();
+		var opt2 = Opts(right);
+		opt2.AskPin = (_, _) => "1234";
+		opt2.PinAccepted = pin => kept = pin;
+		LiveTransaction.Run(right, opt2, Keys());
+		Assert.Equal("1234", kept);
+	}
+
+	[Fact]
+	public void A_skipped_PIN_prompt_is_PIN_not_entered_and_a_typed_PIN_is_not_asked_again()
+	{
+		var card = new Card();
+		var opt = Opts(card);
+		opt.AskPin = (_, _) => null;                                             // Skip
+		var t = LiveTransaction.Run(card, opt, Keys());
+		Assert.Contains(EmvCardReader.TvrText(t.Read.Tvr), b => b == "PIN not entered");
+		Assert.DoesNotContain(card.Received, a => a.StartsWith("0020"));
+
+		var card2 = new Card();
+		var opt2 = Opts(card2);
+		bool askedAgain = false;
+		opt2.AskPin = (_, _) => { askedAgain = true; return "0000"; };
+		LiveTransaction.Run(card2, opt2, Keys(pin: "1234"));
+		Assert.False(askedAgain);
+	}
+
+	[Fact]
+	public void The_selection_box_lets_the_PIN_be_left_empty_and_unticking_means_no_PIN()
+	{
+		var keys = new LiveTransactionOptions { ImkAc = Imk };
+		using var dlg = new TransactionPlanForm("Scripted", keys, "Auto", "No script", new PlanFacts { OfflinePinRequired = true, PinTryCounter = 3 });
+		dlg.Set(new TransactionPlan { OfflinePin = true, Pin = "" });
+		Assert.True(dlg.Validate(), dlg.Problem);                                   // empty: asked during the transaction
+		dlg.Plan.ApplyTo(keys);
+		Assert.True(keys.AskPin);
+		dlg.Set(new TransactionPlan { OfflinePin = false });
+		Assert.True(dlg.Validate());
+		var k2 = new LiveTransactionOptions();
+		dlg.Plan.ApplyTo(k2);
+		Assert.False(k2.AskPin);                                                    // unticked on purpose
+		Assert.True(new PinPromptForm("x").Accept("2468") );
+		Assert.Contains("PIN tries left: 3", PinPromptForm.Message(false, "03"));
 	}
 
 	[Fact]

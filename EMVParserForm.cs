@@ -20,7 +20,7 @@ namespace TLV_Parser
 				string input = txtInput.Text.Trim();
 				if (string.IsNullOrEmpty(input))
 				{
-					MessageBox.Show("Please enter EMV data to parse.", "Input Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+					Msg.Show("Please enter EMV data to parse.", "Input Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 					return;
 				}
 
@@ -29,7 +29,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show($"Error parsing EMV data: {ex.Message}", "Parsing Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+				Msg.Show($"Error parsing EMV data: {ex.Message}", "Parsing Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
 

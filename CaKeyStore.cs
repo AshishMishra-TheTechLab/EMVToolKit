@@ -20,9 +20,22 @@ namespace TLV_Parser
 		[JsonPropertyName("type")]     public string Type { get; set; } = "test";   // test | public | user
 		[JsonPropertyName("label")]    public string Label { get; set; } = "";
 		[JsonPropertyName("added")]    public string Added { get; set; } = "";
+		[JsonPropertyName("expiry")]   public string Expiry { get; set; } = "";   // MMYY, as the scheme publishes it; empty = not known
+
+		// MM/YY for display, "—" when not known.
+		[JsonIgnore] public string ExpiryText => Expiry.Length == 4 ? $"{Expiry.Substring(0, 2)}/{Expiry.Substring(2)}" : "—";
 
 		[JsonIgnore] public bool IsUser => Type == "user";
-		[JsonIgnore] public RsaPublicKey Key => new() { ModulusHex = Modulus, ExponentHex = Exponent };
+		[JsonIgnore] public RsaPublicKey Key => new() { ModulusHex = Modulus, ExponentHex = Exponent, Expiry = Expiry };
+
+		// MMYY from "MM/YY", "MMYY" or "MM/YYYY"; empty for empty; null when malformed.
+		public static string? NormaliseExpiry(string? text)
+		{
+			string d = new string((text ?? "").Where(char.IsDigit).ToArray());
+			if (d.Length == 0) return "";
+			if (d.Length == 6) d = d.Substring(0, 2) + d.Substring(4, 2);
+			return d.Length == 4 && int.Parse(d.Substring(0, 2)) is >= 1 and <= 12 ? d : null;
+		}
 
 		// The checksum the schemes print beside each key: SHA-1(RID || index || modulus || exponent).
 		public string ComputeSha1() => HexUtil.Sha1(Rid + Index + Modulus + Exponent);
@@ -75,6 +88,7 @@ namespace TLV_Parser
 				e.Modulus = e.Modulus.Trim().ToUpperInvariant();
 				e.Exponent = (e.Exponent.Length == 0 ? "03" : e.Exponent).Trim().ToUpperInvariant();
 				if (e.Bits == 0) e.Bits = e.Modulus.Length * 4;
+				e.Expiry = CaKeyEntry.NormaliseExpiry(e.Expiry) ?? "";
 			}
 			return list.Where(e => e.Rid.Length == 10 && e.Index.Length == 2 && HexUtil.IsHex(e.Modulus));
 		}
@@ -99,8 +113,9 @@ namespace TLV_Parser
 			rid == null ? Enumerable.Empty<CaKeyEntry>() : All.Where(e => e.Rid == rid.Substring(0, Math.Min(10, rid.Length)).ToUpperInvariant());
 
 		// Adds (or replaces) a user key and writes the user file.
-		public CaKeyEntry Add(string scheme, string rid, string index, string modulus, string exponent, string label)
+		public CaKeyEntry Add(string scheme, string rid, string index, string modulus, string exponent, string label, string expiry = "")
 		{
+			string exp = CaKeyEntry.NormaliseExpiry(expiry) ?? throw new ArgumentException("Expiry must be MM/YY (for example 12/30), or left empty.");
 			var e = new CaKeyEntry
 			{
 				Scheme = scheme.Trim(),
@@ -110,7 +125,8 @@ namespace TLV_Parser
 				Exponent = (exponent.Trim().Length == 0 ? "03" : exponent.Trim()).ToUpperInvariant(),
 				Label = label.Trim(),
 				Type = "user",
-				Added = DateTime.Now.ToString("yyyy-MM-dd")
+				Added = DateTime.Now.ToString("yyyy-MM-dd"),
+				Expiry = exp
 			};
 			if (e.Rid.Length != 10 || !HexUtil.IsHex(e.Rid)) throw new ArgumentException("RID must be 10 hex characters.");
 			if (e.Index.Length != 2 || !HexUtil.IsHex(e.Index)) throw new ArgumentException("CA index must be 2 hex characters.");

@@ -8,9 +8,9 @@ namespace TLV_Parser
 {
 	public partial class DataValidatorForm : UserControl
 	{
-		private static readonly Color OkColor   = Color.FromArgb(0, 130, 0);
-		private static readonly Color FailColor = Color.FromArgb(200, 0, 0);
-		private static readonly Color MutedText = Color.FromArgb(80, 88, 105);
+		private static Color OkColor   => Theme.Fg(Theme.Status.Pass);
+		private static Color FailColor => Theme.Fg(Theme.Status.Fail);
+		private static Color MutedText => Theme.P.InkMuted;
 
 		// 6 derived halves × 8 bytes = 48 bytes = 96 hex chars
 		private const int Expected8000HexLen = 96;

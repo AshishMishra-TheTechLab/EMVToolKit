@@ -20,6 +20,9 @@ namespace TLV_Parser
 		private bool _failedOnly;
 		private bool _quiet;   // test mode: throw instead of showing dialogs
 		private RsaPublicKey? _caOverride;   // tests: a CA key given directly instead of via the dictionary
+		private AluFile? _alu;                // an ALU loaded instead of XEMV text
+		private bool _showingAlu;
+		public IReadOnlyList<string> AluNotes { get; private set; } = Array.Empty<string>();
 
 		// The CA dictionary the tab looks keys up in. Tests point it at their own files.
 		public CaKeyStore KeyStore { get; set; } = CaKeyStore.Current;
@@ -49,7 +52,12 @@ namespace TLV_Parser
 			menu.Items.Add("Select all", null, (s, e) => { txtDetail.Focus(); txtDetail.SelectAll(); });
 			txtDetail.ContextMenuStrip = menu;
 			txtDetail.ShortcutsEnabled = true;   // Ctrl+C / Ctrl+A work too
-			txtData.TextChanged   += (s, e) => { _results.Clear(); RenderCounts(); };
+			txtData.TextChanged   += (s, e) =>
+			{
+				if (!_showingAlu && _alu != null) { _alu = null; txtData.ReadOnly = false; }
+				_results.Clear(); RenderCounts();
+			};
+			txtData.KeyDown += (s, e) => { if (_alu != null && e.KeyCode is Keys.Delete or Keys.Back) { _alu = null; txtData.ReadOnly = false; txtData.Clear(); } };
 			// The progress bar segments are sized from their parent's width, which
 			// changes with the window; recompute whenever it does.
 			barPass.Parent!.Resize += (s, e) => RenderCounts();
@@ -67,10 +75,29 @@ namespace TLV_Parser
 		// ── Inputs ───────────────────────────────────────────────────────
 		private void BtnBrowseData_Click(object? sender, EventArgs e)
 		{
-			using var dlg = new OpenFileDialog { Title = "Select prepared EMV data", Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*" };
+			using var dlg = new OpenFileDialog { Title = "Select prepared EMV data or an ALU", Filter = "Prepared data or ALU (*.txt;*.xemv;*.alu)|*.txt;*.xemv;*.alu|All files (*.*)|*.*" };
 			if (dlg.ShowDialog() != DialogResult.OK) return;
-			txtData.Text = File.ReadAllText(dlg.FileName);
-			tips.SetToolTip(txtData, dlg.FileName);
+			try
+			{
+				byte[] bytes = File.ReadAllBytes(dlg.FileName);
+				if (AluFile.TryParse(bytes, out var alu, out _)) LoadAlu(alu, Path.GetFileName(dlg.FileName));
+				else { _alu = null; txtData.ReadOnly = false; txtData.Text = File.ReadAllText(dlg.FileName); }
+				tips.SetToolTip(txtData, dlg.FileName);
+			}
+			catch (Exception ex) { Msg.Show($"The file could not be read.\n\n{ex.Message}", "Certification", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+		}
+
+		// An ALU stays in memory; the box shows what was loaded, never the keys.
+		public void LoadAlu(AluFile alu, string name)
+		{
+			_alu = alu;
+			_showingAlu = true;
+			txtData.ReadOnly = true;
+			string masked = System.Text.RegularExpressions.Regex.Replace(name, @"\d{13,19}", m => Sensitive.Pan(m.Value));
+			txtData.Text = $"MULTOS ALU: {masked}\r\nAID {alu.Aid} · PAN {Sensitive.Pan(alu.Pan)} · {alu.Records.Count} records · applet {alu.AppletId}\r\n" +
+				$"{(alu.Protected ? "Protected ALU: the data record may be encrypted." : "Unprotected ALU.")}\r\n\r\nRun converts it to prepared data with the IMKs above. Press Delete to clear.";
+			_showingAlu = false;
+			ClearResults();
 		}
 
 		private static string Clean(TextBox tb) =>
@@ -82,7 +109,8 @@ namespace TLV_Parser
 		public static EmvCrypto.AcMethod MethodForScheme(string? scheme) => scheme switch
 		{
 			"MasterCard" or "Himyan" => EmvCrypto.AcMethod.MChip,
-			"Visa" or "UnionPay" or "Maal" or "Jaywan" => EmvCrypto.AcMethod.VisaCvn18,
+			"UnionPay" => EmvCrypto.AcMethod.UnionPay,
+			"Visa" or "Maal" or "Jaywan" => EmvCrypto.AcMethod.VisaCvn18,
 			_ => EmvCrypto.AcMethod.EmvCsk
 		};
 
@@ -108,8 +136,8 @@ namespace TLV_Parser
 			int? cvcOffset = null;
 			if (offText.Length > 0)
 			{
-				if (int.TryParse(offText, out int o) && o >= 1 && o <= 30) cvcOffset = o;
-				else errors.Add("CVC offset must be a number from 1 to 30 (position in the track 2 discretionary data), or blank to search.");
+				if (int.TryParse(offText, out int o) && o >= 0 && o <= 30) cvcOffset = o;
+				else errors.Add("CVC offset must be a number from 0 to 30 (0 = first digit of the track 2 discretionary data), or blank to search.");
 			}
 			foreach (var (name, v) in new[] { ("IMK-AC", ac), ("IMK-SMI", smi), ("IMK-SMC", smc) })
 				if (v.Length > 0 && v.Length != 32 && v.Length != 48) errors.Add($"{name} must be 32 or 48 hex characters.");
@@ -138,8 +166,17 @@ namespace TLV_Parser
 			string data = txtData.Text.Trim();
 			if (data.Length == 0)
 			{
-				Fail("Paste or browse the prepared EMV data first.", "Input Required");
+				Fail("Paste or browse the prepared EMV data or an ALU first.", "Input Required");
 				return;
+			}
+			AluNotes = Array.Empty<string>();
+			if (_alu != null)
+			{
+				string ac = Clean(txtImkAc), smi = Clean(txtImkSmi), smc = Clean(txtImkSmc);
+				var typed = ac.Length is 32 or 48 ? new KeyProfile { Name = "typed", ImkAc = ac, ImkSmi = smi.Length > 0 ? smi : ac, ImkSmc = smc.Length > 0 ? smc : ac } : null;
+				var perso = AluPerso.ToXemv(_alu, AluLayout.Load(_alu.AppletId), typed);
+				data = perso.Xemv;
+				AluNotes = perso.Notes;
 			}
 
 			try
@@ -162,7 +199,7 @@ namespace TLV_Parser
 				if (opt.CaKey == null && _image.First("8F") is { } caIndex && !_quiet)
 				{
 					string rid = _image.Aid is { Length: >= 10 } a ? a.Substring(0, 10) : "?";
-					var answer = MessageBox.Show(
+					var answer = Msg.Show(
 						$"The card is signed under CA index {caIndex} of RID {rid} ({_image.SchemeName}), " +
 						"and that key is not in the CA dictionary.\n\n" +
 						"The certificate chain check (S-11) cannot run without it.\n\nAdd the key now?",
@@ -184,6 +221,9 @@ namespace TLV_Parser
 				}
 
 				_results = CertificationEngine.RunAll(_image, opt);
+				if (AluNotes.Count > 0)
+					_results.Insert(0, new CheckResult { Id = "ALU", Name = "ALU converted to prepared data", Group = _results.FirstOrDefault()?.Group ?? "", Reference = "MULTOS ALU" }
+						.Set(CheckStatus.Warn, string.Join(" ", AluNotes)));
 				_lastOptions = opt;
 				RenderCounts();
 				RenderList();
@@ -191,7 +231,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex) when (!_quiet)
 			{
-				MessageBox.Show($"The data could not be parsed.\n\n{ex.Message}", "Parse Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				Msg.Show($"The data could not be parsed.\n\n{ex.Message}", "Parse Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}
 			finally { Cursor = Cursors.Default; }
 		}
@@ -199,7 +239,7 @@ namespace TLV_Parser
 		private void Fail(string message, string title)
 		{
 			if (_quiet) throw new InvalidOperationException(message);
-			MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+			Msg.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 		}
 
 		// Lets tests and other tabs run the same path without dialogs: the keys
@@ -210,6 +250,7 @@ namespace TLV_Parser
 		// so the user can check the keys first.
 		public void LoadData(string data)
 		{
+			_alu = null; txtData.ReadOnly = false;
 			txtData.Text = data;
 			ClearResults();
 		}
@@ -269,10 +310,9 @@ namespace TLV_Parser
 				foreach (var r in g)
 				{
 					if (_failedOnly && r.Status != CheckStatus.Fail) continue;
+					// The status column is drawn as a pill by the shared renderer.
 					var item = new ListViewItem(new[] { r.Id, r.Name, StatusText(r.Status), r.Summary }) { Group = group, Tag = r };
 					item.UseItemStyleForSubItems = false;
-					item.SubItems[2].ForeColor = StatusColor(r.Status);
-					item.SubItems[2].Font = new Font(lvResults.Font, FontStyle.Bold);
 					lvResults.Items.Add(item);
 				}
 			}
@@ -291,13 +331,15 @@ namespace TLV_Parser
 			{
 				lblDetailTitle.Text = "Select a check to see its evidence";
 				lblDetailStatus.Text = "";
+				lblDetailStatus.Tag = null;
+				lblDetailStatus.Invalidate();
 				txtDetail.Clear();
 				return;
 			}
 			lblDetailTitle.Text = $"{r.Id} · {r.Name}";
 			lblDetailStatus.Text = StatusText(r.Status);
-			lblDetailStatus.ForeColor = StatusColor(r.Status);
-			lblDetailStatus.BackColor = StatusBack(r.Status);
+			lblDetailStatus.Tag = Semantic(r.Status);
+			lblDetailStatus.Invalidate();
 
 			txtDetail.Clear();
 			txtDetail.AppendText(r.Summary + Environment.NewLine + Environment.NewLine);
@@ -331,7 +373,7 @@ namespace TLV_Parser
 		{
 			if (_image == null || _results.Count == 0)
 			{
-				MessageBox.Show("Run the checks first, then save the report.", "Nothing to Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
+				Msg.Show("Run the checks first, then save the report.", "Nothing to Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				return;
 			}
 			using var dlg = new SaveFileDialog
@@ -356,6 +398,8 @@ namespace TLV_Parser
 		// Everything: inputs back to their defaults, results gone.
 		private void Clear()
 		{
+			_alu = null;
+			txtData.ReadOnly = false;
 			txtData.Clear();
 			_caOverride = null;
 			txtImkAc.Text = txtImkSmi.Text = txtImkSmc.Text = DefaultImk;
@@ -378,10 +422,11 @@ namespace TLV_Parser
 
 		private void PaintChips()
 		{
+			// Tag carries the state; the chip's own paint handler reads it.
 			foreach (var (chip, on) in new[] { (chipAll, !_failedOnly), (chipFailed, _failedOnly) })
 			{
-				chip.BackColor = on ? UiKit.Primary : Color.White;
-				chip.ForeColor = on ? Color.White : UiKit.Primary;
+				chip.Tag = on ? "on" : null;
+				chip.Invalidate();
 			}
 		}
 
@@ -390,20 +435,17 @@ namespace TLV_Parser
 			CheckStatus.Pass => "PASS", CheckStatus.Fail => "FAIL", CheckStatus.Warn => "WARN", _ => "NOT RUN"
 		};
 
-		private static Color StatusColor(CheckStatus s) => s switch
+		// The semantic palette lives in Theme; these map the check enum onto it.
+		internal static Theme.Status Semantic(CheckStatus s) => s switch
 		{
-			CheckStatus.Pass => Color.FromArgb(20, 110, 50),
-			CheckStatus.Fail => Color.FromArgb(160, 30, 30),
-			CheckStatus.Warn => Color.FromArgb(130, 80, 0),
-			_ => Color.FromArgb(91, 101, 119)
+			CheckStatus.Pass => Theme.Status.Pass,
+			CheckStatus.Fail => Theme.Status.Fail,
+			CheckStatus.Warn => Theme.Status.Warn,
+			_ => Theme.Status.Idle
 		};
 
-		private static Color StatusBack(CheckStatus s) => s switch
-		{
-			CheckStatus.Pass => Color.FromArgb(209, 242, 220),
-			CheckStatus.Fail => Color.FromArgb(252, 215, 215),
-			CheckStatus.Warn => Color.FromArgb(255, 243, 205),
-			_ => Color.FromArgb(232, 236, 242)
-		};
+		private static Color StatusColor(CheckStatus s) => Theme.Fg(Semantic(s));
+
+		private static Color StatusBack(CheckStatus s) => Theme.Bg(Semantic(s));
 	}
 }

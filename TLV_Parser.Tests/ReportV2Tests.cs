@@ -57,10 +57,12 @@ public class ReportV2Tests
 		Assert.True(table > 0);
 		Assert.Contains(">#<", xml.Substring(table, 1500));
 		int firstRow = xml.IndexOf("</w:tr>", table, StringComparison.Ordinal);   // after the header row
-		Assert.Contains(">1</w:t>", xml.Substring(firstRow, 700));
-		Assert.Equal(t.Read.Checks.Count, Regex.Matches(xml, "↑ back to the validation checks").Count);   // details for every check, not only the failed ones
-		Assert.Contains(">Contact · Cryptography<", xml);                                                // group header rows
-		Assert.Equal(t.Read.Checks.Count, Regex.Matches(xml, "w:anchor=\"check\\d+\"").Count / 2);          // id link and details link per row
+		Assert.Contains("FAILED — CONTACT (1)", xml.Substring(firstRow, 900));                           // failures open the table
+		Assert.Contains(">1</w:t>", xml.Substring(firstRow, 1500));
+		int detailed = t.Read.Checks.Count(c => c.Status is PvtStatus.Fail or PvtStatus.Warn);
+		Assert.Equal(detailed, Regex.Matches(xml, "↑ back to the validation checks").Count);               // details only for failures and observations
+		Assert.Contains(">Contact · Cryptography<", xml);                                                 // the group under the id
+		Assert.Equal(detailed, Regex.Matches(xml, "w:anchor=\"check\\d+\"").Count / 2);                   // id link and details link per detailed row
 		Assert.Contains(">Validation check details<", xml);
 		int fix = xml.IndexOf("CVM 020 — FAIL", StringComparison.Ordinal);
 		Assert.True(fix > 0);
@@ -81,7 +83,8 @@ public class ReportV2Tests
 		Assert.Contains("status word 9000 (OK)", xml);
 		int fail = xml.IndexOf("Cryptogram validation — FAIL", StringComparison.Ordinal);
 		Assert.True(fail > 0);
-		string entry = xml.Substring(fail, xml.IndexOf("↑ back to the results table", fail, StringComparison.Ordinal) - fail);
+		int next = xml.IndexOf("w:name=\"stage", fail, StringComparison.Ordinal);
+		string entry = xml.Substring(fail, (next > 0 ? next : xml.Length) - fail);
 		Assert.Contains(">Suggested action<", entry);
 		Assert.Contains("IMK-AC for this BIN", entry);
 		Assert.DoesNotContain(">Commands and working<", xml);
@@ -134,8 +137,11 @@ public class InterfaceAndPlanTests
 		t.Read.Checks.Add(bad);
 		using var form = new CardReaderForm();
 		form.Show(t.Read, t);
+		Assert.StartsWith("VALIDATION FAILED", form.VerdictText);
+		Assert.DoesNotContain("TRANSACTION APPROVED", form.VerdictText);
 		Assert.Contains("1 validation check FAILED: GPO 011 (RFU bits set: byte 1 80, byte 2 00.)", form.VerdictText);
 		Assert.Equal(1, form.ResultsView);                       // switched to the checks, the failed one in view
+		Assert.True(form.ValidationChecksVisible);
 		Assert.Single(form.FailureReasons);
 		Assert.Contains("GPO 011 — All RFU bits of the AIP are zero: RFU bits set", form.FailureReasons[0]);
 	}
@@ -312,9 +318,7 @@ public class InterfaceAndPlanTests
 	{
 		var card = new ContactlessAndOdaTests.QvsdcCard("0020") { Fdda = true };   // byte 1 = 00: no DDA; the card still answers 9F4B when asked
 		var t = LiveTransaction.Run(card, new ReadOptions { Interface = ReadInterface.Contactless, Un = "264A4E88", CaLookup = (rid, idx) => rid == "A000000003" && idx == "04" ? card.CaKey : null }, new LiveTransactionOptions { ImkAc = CdaAndLogTestsAccess.Imk, Oda = OdaChoice.Auto });
-		var fdda = t.Read.Stages.Single(s => s.Name == "Dynamic data authentication (fDDA)");
-		Assert.Equal(StageStatus.Info, fdda.Status);
-		Assert.Contains("does not offer DDA", fdda.Summary);
+		Assert.DoesNotContain(t.Read.Stages, s => s.Name.StartsWith("Dynamic data authentication"));   // no fDDA in a transaction
 		Assert.True(t.ArqcVerified);
 		Assert.DoesNotContain(t.Read.Stages, s => s.Status == StageStatus.Fail);
 		var oda = LiveTransaction.RunOda(new ContactlessAndOdaTests.QvsdcCard("0020") { Fdda = true }, new ReadOptions { Interface = ReadInterface.Contactless, Un = "264A4E88", CaLookup = (rid, idx) => rid == "A000000003" && idx == "04" ? card.CaKey : null }, null);
@@ -541,17 +545,17 @@ public class MagstripeCheckTests
 	{
 		// Chip track 2: 5413330000000019 D 3010 201 1519250 F → stripe CVV field at offset 1 is 987, chip iCVV field 151.
 		var card = new ContactlessAndOdaTests.PayPassCard();
-		var t = Run(card, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 1, Track2Offset = 1 });
+		var t = Run(card, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 0, Track2Offset = 0 });
 		foreach (var id in new[] { "MagStripe 010", "MagStripe 020", "MagStripe 030", "MagStripe 035", "MagStripe 040", "MagStripe 045", "MagStripe 050", "MagStripe 110", "MagStripe 120", "MagStripe 140", "MagStripe 145", "MagStripe 150", "MagStripe 155", "MagStripe 200", "MagStripe 310", "R MagStripe 1", "R MagStripe 2", "R MagStripe 3", "R MagStripe 4", "R MagStripe 5" })
 			Assert.True(Check(t, id).Status == PvtStatus.Pass, id + ": " + Check(t, id).Summary);
-		Assert.Contains(Check(t, "R MagStripe 5").Lines, l => l.Contains("Stripe CVV at offset 1: 987; chip field at offset 1: 151"));
+		Assert.Contains(Check(t, "R MagStripe 5").Lines, l => l.Contains("Stripe CVV at offset 0: 987; chip field at offset 0: 151"));
 		Assert.Equal(PvtStatus.NotApplicable, Check(t, "R MagStripe 6").Status);   // this card carries no 9F1F
 
 		var with1F = new ContactlessAndOdaTests.PayPassCard(track1Dd: "1519250");   // chip track 1 data holds the iCVV field 151
-		var t1 = Run(with1F, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 1, Track2Offset = 1 });
+		var t1 = Run(with1F, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 0, Track2Offset = 0 });
 		Assert.Equal(PvtStatus.Pass, Check(t1, "R MagStripe 6").Status);
 		var clone = new ContactlessAndOdaTests.PayPassCard(track1Dd: "9879250");
-		var t2 = Run(clone, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 1, Track2Offset = 1 });
+		var t2 = Run(clone, new MagstripeInput { Track1 = "%B5413330000000019^TEST/CARD^30102019879250?", Track2 = ";5413330000000019=30102019879250?", Track1Offset = 0, Track2Offset = 0 });
 		Assert.Equal(PvtStatus.Fail, Check(t2, "R MagStripe 6").Status);
 	}
 
@@ -559,14 +563,14 @@ public class MagstripeCheckTests
 	public void A_chip_carrying_the_stripe_CVV_instead_of_an_iCVV_fails_and_a_different_PAN_fails()
 	{
 		var card = new ContactlessAndOdaTests.PayPassCard();
-		var t = Run(card, new MagstripeInput { Track2 = ";5413330000000019=30102011519250?", Track2Offset = 1 });   // same field as the chip
+		var t = Run(card, new MagstripeInput { Track2 = ";5413330000000019=30102011519250?", Track2Offset = 0 });   // same field as the chip
 		Assert.Equal(PvtStatus.Fail, Check(t, "R MagStripe 5").Status);
 		Assert.Contains("iCVV is missing", Check(t, "R MagStripe 5").Summary);
 		Assert.Equal(PvtStatus.NotApplicable, Check(t, "MagStripe 020").Status);   // no track 1 typed
 		Assert.Contains("Re-encode the magnetic stripe", PvtChecks.Suggestion(new PvtCheck { Id = "MagStripe 010" }));
 
 		var other = new ContactlessAndOdaTests.PayPassCard();
-		var t2 = Run(other, new MagstripeInput { Track2 = ";5413330000000027=30102019879250?", Track2Offset = 1 });
+		var t2 = Run(other, new MagstripeInput { Track2 = ";5413330000000027=30102019879250?", Track2Offset = 0 });
 		Assert.Equal(PvtStatus.Fail, Check(t2, "R MagStripe 1").Status);
 		Assert.Equal(PvtStatus.Pass, Check(t2, "MagStripe 050").Status);          // 5413330000000027 is Luhn-valid
 		Assert.Equal("FAIL", TransactionReport.Verdict(t2.Read));
@@ -580,8 +584,85 @@ public class MagstripeCheckTests
 		Assert.DoesNotContain(t.Read.Checks, c => c.Group.StartsWith("Magstripe"));
 		Assert.DoesNotContain(t.Read.Checks, c => c.Id is "PIN" or "Check MAC Key" or "Check ENC Key" or "TEMPLATE CHK" or "CompareChipEmb");
 		Assert.All(t.Read.Checks, c => Assert.StartsWith("Contactless · ", c.Group));
-		var with = Run(new ContactlessAndOdaTests.PayPassCard(), new MagstripeInput { Track2 = ";5413330000000019=30102019879250?", Track2Offset = 1 });
+		var with = Run(new ContactlessAndOdaTests.PayPassCard(), new MagstripeInput { Track2 = ";5413330000000019=30102019879250?", Track2Offset = 0 });
 		Assert.Contains(with.Read.Checks, c => c.Group == "Magstripe · tracks");
 		Assert.Contains(with.Read.Checks, c => c.Group == "Magstripe · against chip");
+	}
+}
+
+// The results and checks tables list failures first (contact, then
+// contactless), then warnings, then passes, and the details follow that order.
+public class ReportOrderTests
+{
+	[Fact]
+	public void Failures_come_first_contact_before_contactless_then_warnings_then_passes()
+	{
+		var r = new CardReadResult { Interface = "contact" };
+		void S(string name, StageStatus st) => r.Stages.Add(new StageResult { Name = name, Status = st, Summary = name + " summary" });
+		S("Contact · Reset and ATR", StageStatus.Info);
+		S("Contact · Application selection", StageStatus.Pass);
+		S("Contactless · GPO and records", StageStatus.Fail);
+		S("Contact · Processing restrictions", StageStatus.Warn);
+		S("Contact · Cryptogram validation", StageStatus.Fail);
+		r.Checks.Add(new PvtCheck { Id = "OK 001", Group = "Contact · Rules", Status = PvtStatus.Pass });
+		r.Checks.Add(new PvtCheck { Id = "BAD 002", Group = "Contactless · Rules", Status = PvtStatus.Fail });
+		r.Checks.Add(new PvtCheck { Id = "BAD 001", Group = "Contact · Rules", Status = PvtStatus.Fail });
+		r.Checks.Add(new PvtCheck { Id = "OBS 001", Group = "Contact · Rules", Status = PvtStatus.Warn });
+
+		string xml = TransactionReport.BuildDocumentXml(r, null, "x", new ReadOptions(), null);
+		int Pos(string s) { int p = xml.IndexOf(s, StringComparison.Ordinal); Assert.True(p > 0, s); return p; }
+		Assert.True(Pos("FAILED — CONTACT (1)") < Pos("Contact · Cryptogram validation")
+			&& Pos("Contact · Cryptogram validation") < Pos("FAILED — CONTACTLESS (1)")
+			&& Pos("FAILED — CONTACTLESS (1)") < Pos("Contactless · GPO and records")
+			&& Pos("Contactless · GPO and records") < Pos("WARNINGS (1)")
+			&& Pos("WARNINGS (1)") < Pos("PASSED (1)")
+			&& Pos("PASSED (1)") < Pos("INFORMATIONAL AND NOT RUN (1)"));
+		Assert.True(Pos(">BAD 001<") < Pos(">BAD 002<") && Pos(">BAD 002<") < Pos("OBSERVATIONS (1)") && Pos("OBSERVATIONS (1)") < Pos(">OK 001<"));
+		Assert.True(Pos("1. Contact · Cryptogram validation — FAIL") < Pos("2. Contactless · GPO and records — FAIL"));   // details in the same order
+		Assert.DoesNotContain("OK 001 — PASS", xml);                                                                     // passes have no detail entry
+	}
+}
+
+// Ticked tests run after the transaction on the same card: the validation
+// checks stay, the report names what ran and lists each test case.
+public class TransactionWithTestsTests
+{
+	[Fact]
+	public void Ticked_tests_run_with_the_transaction_and_the_report_lists_every_test_case()
+	{
+		var card = new ContactlessAndOdaTests.PayPassCard();
+		using var form = new CardReaderForm { ListOverride = () => new[] { "Scripted reader" }, ConnectOverride = _ => card, PlanOverride = new TransactionPlan { OfflineTests = new() { "SDA", "DDA" } } };
+		form.RefreshReaders();
+		form.SetIssuerKeys(CdaAndLogTestsAccess.Imk, CdaAndLogTestsAccess.Imk, CdaAndLogTestsAccess.Imk);
+		var t = form.RunTransaction();
+		Assert.NotNull(t);                                                    // the transaction ran
+		Assert.Contains(card.Received, a => a.StartsWith("80AE"));
+		var r = t!.Read;
+		Assert.NotEmpty(r.Checks);                                            // validation checks kept
+		Assert.Equal(new[] { "SDA", "DDA" }, r.OfflineTests.Select(x => x.Id));
+		foreach (var test in r.OfflineTests.Where(x => x.Status == StageStatus.NotRun))   // a test that does not apply keeps only its verdict
+			Assert.Equal(new[] { $"{test.Name} · Test verdict" }, r.Stages.Where(s => s.Name.StartsWith(test.Name + " · ")).Select(s => s.Name));
+
+		string xml = TransactionReport.BuildDocumentXml(r, t, "x", new ReadOptions(), null);
+		Assert.Contains(">EMV transaction + offline cryptography tests<", xml);
+		Assert.Contains(">Test cases performed<", xml);
+		Assert.Contains(">EMV transaction<", xml);
+		Assert.Contains($">Validation checks ({r.Checks.Count})<", xml);
+		Assert.Contains(">SDA test<", xml);
+		Assert.Contains(">DDA test<", xml);
+		Assert.Contains("INFO — the step ran and its values are recorded", xml);
+		Assert.True(xml.IndexOf(">Test cases performed<", StringComparison.Ordinal) > xml.IndexOf(">Terminal Details<", StringComparison.Ordinal));
+	}
+
+	[Fact]
+	public void The_report_kind_names_what_ran()
+	{
+		Assert.Equal("Card read", TransactionReport.ReportKind(new CardReadResult(), null));
+		var r = new CardReadResult();
+		r.OfflineTests.Add(new OfflineTestResult { Id = "DDA" });
+		Assert.Equal("Offline cryptography tests", TransactionReport.ReportKind(r, null));
+		r.OfflineTests.Add(new OfflineTestResult { Id = "CVV-CHIP" });
+		Assert.Equal("EMV transaction + offline cryptography tests + CVV / CVC tests", TransactionReport.ReportKind(r, new LiveTransactionResult { Read = r }));
+		Assert.Contains("offline tests only", CardReaderForm.ChecksSummary(r));
 	}
 }

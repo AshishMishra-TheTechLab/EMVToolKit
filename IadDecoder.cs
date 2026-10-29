@@ -49,6 +49,17 @@ namespace TLV_Parser
 				return r;
 			}
 
+			if (IsUics(iad, scheme))
+			{
+				r.Format = "UnionPay (UICS)";
+				r.Dki = iad.Substring(2, 2); r.Cvn = iad.Substring(4, 2); r.Cvr = iad.Substring(6, 8);
+				string alg = iad.Length >= 16 ? iad.Substring(14, 2) : "";
+				r.Lines.Add($"Length {iad.Substring(0, 2)}, DKI {r.Dki}, CVN {r.Cvn}, CVR {r.Cvr}" + (alg.Length > 0 ? $", algorithm {alg} ({(alg == "01" ? "PBOC-EMV, 3DES" : alg == "04" ? "SM4" : "proprietary")})" : ""));
+				if (iad.Length > 16) r.Lines.Add($"Issuer discretionary data {iad.Substring(16)}");
+				r.CvrBits.AddRange(CvrUics(r.Cvr));
+				return r;
+			}
+
 			if (iad.StartsWith("06") && scheme is "Visa" or "UnionPay" or "Maal" or "Jaywan" && iad.Length >= 14)
 			{
 				r.Format = "Visa (VIS)";
@@ -65,6 +76,35 @@ namespace TLV_Parser
 			if (iad.Length > 16) r.Lines.Add($"DAC/IDN and counters {iad.Substring(16)}");
 			r.CvrBits.AddRange(CvrMChip(r.Cvr));
 			return r;
+		}
+
+		// UnionPay UICS IAD: 07 | DKI | CVN | CVR (4, first byte the length 03) | algorithm indicator.
+		public static bool IsUics(string iad, string scheme) =>
+			scheme == "UnionPay" && iad.Length >= 14 && iad.StartsWith("07") && iad.Substring(6, 2) == "03";
+
+		private static IEnumerable<string> CvrUics(string cvr)
+		{
+			if (cvr.Length < 8) yield break;
+			int b2 = Convert.ToInt32(cvr.Substring(2, 2), 16), b3 = Convert.ToInt32(cvr.Substring(4, 2), 16), b4 = Convert.ToInt32(cvr.Substring(6, 2), 16);
+			string second = (b2 >> 6) switch { 0 => "AAC", 1 => "TC", 2 => "not requested", _ => "RFU" };
+			string first = ((b2 >> 4) & 3) switch { 0 => "AAC", 1 => "TC", 2 => "ARQC", _ => "RFU" };
+			yield return $"AC returned in 2nd GENERATE AC: {second}; in 1st GENERATE AC: {first}";
+			if ((b2 & 0x08) != 0) yield return "Issuer authentication performed and failed";
+			if ((b2 & 0x04) != 0) yield return "Offline PIN verification performed";
+			if ((b2 & 0x02) != 0) yield return "Offline PIN verification failed";
+			if ((b2 & 0x01) != 0) yield return "Unable to go online";
+			if ((b3 & 0x80) != 0) yield return "Last online transaction not completed";
+			if ((b3 & 0x40) != 0) yield return "PIN try limit exceeded";
+			if ((b3 & 0x20) != 0) yield return "Exceeded velocity checking counters";
+			if ((b3 & 0x10) != 0) yield return "New card";
+			if ((b3 & 0x08) != 0) yield return "Issuer authentication failure on last online transaction";
+			if ((b3 & 0x04) != 0) yield return "Issuer authentication not performed after online authorisation";
+			if ((b3 & 0x02) != 0) yield return "Application blocked by card because PIN try limit exceeded";
+			if ((b3 & 0x01) != 0) yield return "Offline static data authentication failed on last transaction";
+			yield return $"Issuer script commands: {b4 >> 4}";
+			if ((b4 & 0x08) != 0) yield return "Issuer script processing failed";
+			if ((b4 & 0x04) != 0) yield return "Offline dynamic data authentication failed on last transaction";
+			if ((b4 & 0x02) != 0) yield return "Offline dynamic data authentication performed";
 		}
 
 		private static string AcName(int v) => v switch { 0 => "AAC", 1 => "TC", 2 => "ARQC", _ => "AAR" };

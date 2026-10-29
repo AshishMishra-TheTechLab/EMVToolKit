@@ -12,11 +12,21 @@ namespace TLV_Parser
 	public static class TransactionReport
 	{
 		public static byte[] Build(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys)
+			=> Package(BuildDocumentXml(r, txn, verdict, read, keys));
+
+		// The same report as a PDF: the document is rendered from the very XML the .docx carries.
+		public static byte[] BuildPdf(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys)
+			=> ReportPdf.Render(BuildDocumentXml(r, txn, verdict, read, keys), "EMV Transaction Report");
+
+		public static string BuildDocumentXml(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys)
 		{
 			var body = new StringBuilder();
 			var img = r.Image;
 			// Steps the operator left out of the plan are not test cases of this run.
-			var stages = r.Stages.Where(s => !s.Summary.Contains("Not requested in the transaction plan")).ToList();
+			// Order: failures (contact, then contactless), warnings, passes, then the
+			// informational and not-run steps; the table and the details share it.
+			var stages = Ordered(r.Stages.Where(s => !s.Summary.Contains("Not requested in the transaction plan")), s => StageRank(s.Status), s => s.Name, r.Interface);
+			var checks = Ordered(r.Checks, c => CheckRank(c.Status), c => c.Group, r.Interface);
 			string pan = MaskPan(img?.PanDigits) ?? "—";
 			// The full PAN never reaches the file: every run of text, including the
 			// APDU dumps and certificate lines, has it replaced by the masked form.
@@ -33,7 +43,7 @@ namespace TLV_Parser
 			body.Append(Para("EMV Transaction Report", "Title"));
 			body.Append(KeyValueTable(new[]
 			{
-				("Report", txn != null ? (txn.OdaOnly ? "Offline data authentication" : "Transaction") : "Card read"),
+				("Report", ReportKind(r, txn)),
 				("Date", DateTime.Now.ToString("dddd, d MMMM yyyy")),
 				("Time", DateTime.Now.ToString("HH:mm")),
 				("User", UserName()),
@@ -55,9 +65,8 @@ namespace TLV_Parser
 				("Applications listed", r.Aids.Count > 0 ? string.Join(", ", r.Aids.Select(a => r.AidLabels.TryGetValue(a, out var lb) && lb.Length > 0 ? $"{a} ({lb})" : a)) : "—", null)
 			}));
 			body.Append(Para("Verdict", "Heading1"));
-			body.Append(VerdictBox(verdict, verdictStatus, stages));
+			body.Append(VerdictBox(verdictStatus));
 			int pass = stages.Count(s => s.Status == StageStatus.Pass), fail = stages.Count(s => s.Status == StageStatus.Fail), warn = stages.Count(s => s.Status == StageStatus.Warn);
-			body.Append(Para($"{stages.Count} stages: {pass} passed, {fail} failed, {warn} with warnings, {stages.Count - pass - fail - warn} informational or not run.", "Normal"));
 			body.Append(Para("Terminal Details", "Heading1"));
 			var terminal = new List<(string, string)>
 			{
@@ -78,28 +87,34 @@ namespace TLV_Parser
 				terminal.Add(("Magnetic stripe test cases", keys.Magstripe is { } ms && (ms.Track1.Length > 0 || ms.Track2.Length > 0) ? $"track 1 {(ms.Track1.Length > 0 ? "entered" : "N/A")}, track 2 {(ms.Track2.Length > 0 ? "entered" : "N/A")}, CVV offsets track 1 {(ms.Track1Offset?.ToString() ?? "N/A")} / track 2 {(ms.Track2Offset?.ToString() ?? "N/A")}" : "N/A"));
 			}
 			body.Append(KeyValueTable(terminal));
+			body.Append(Para("Test cases performed", "Heading1"));
+			body.Append(TestCasesTable(r, txn, stages));
 			body.Append(PageBreak());
 
 			// ── Page 2: results table ─────────────────────────────────────
+			if (r.OfflineTests.Count > 0)
+			{
+				body.Append(Para("Offline cryptography tests", "Heading1"));
+				body.Append(Para("Each test ran on its own and has its own verdict; its steps are in the results under the test's name.", "Normal"));
+				body.Append(OfflineTestsTable(Ordered(r.OfflineTests, t => StageRank(t.Status), t => t.Interface == "contactless" ? "Contactless" : "Contact", r.Interface)));
+			}
 			body.Append(Para("Results", "Heading1"));
-			body.Append(Para("Each stage is one step of the transaction as a terminal and issuer host perform it. Click a stage name for its details and the commands exchanged with the card.", "Normal"));
-			body.Append(ResultsTable(stages));
+			body.Append(Para($"{stages.Count} stages: {fail} failed, {warn} with warnings, {pass} passed, {stages.Count - pass - fail - warn} informational or not run. Failures are listed first (contact, then contactless), then warnings, then passes. Click a stage for its details.", "Normal"));
+			body.Append(Para("Status: PASS — the step met every requirement. FAIL — it did not; the card fails. WARN — a point to look at that does not fail the card. INFO — the step ran and its values are recorded, but there is nothing to pass or fail (for example the ATR, GET DATA values, or a terminal decision). NOT RUN — the step was not performed (not supported by the card, or not needed).", "Normal", "595959"));
+			body.Append(ResultsTable(stages, r.Interface));
 			if (txn != null && txn.Summary.Count > 0)
 			{
 				body.Append(Para("Transaction summary", "Heading2"));
 				foreach (var line in txn.Summary) body.Append(Para(line, "Normal"));
 			}
-			body.Append(PageBreak());
 
 			// ── Validation checks ─────────────────────────────────────────
-			if (r.Checks.Count > 0)
+			if (checks.Count > 0)
 			{
 				int cPass = r.Checks.Count(c => c.Status == PvtStatus.Pass), cFail = r.Checks.Count(c => c.Status == PvtStatus.Fail), cWarn = r.Checks.Count(c => c.Status == PvtStatus.Warn), cNa = r.Checks.Count(c => c.Status == PvtStatus.NotApplicable);
 				body.Append(Para("Validation checks", "Heading1"));
-				body.Append(Para("The personalisation checks a validation tool makes on the data read from the card: ATR, payment directory, application FCI, GET PROCESSING OPTIONS, records, certificates and signatures, CVM list, action codes and the rules each data element has to follow. A failed check fails the card. An observation needs attention but does not by itself fail the card. Not applicable means the card does not carry the feature the check is about.", "Normal"));
-				body.Append(Para($"{r.Checks.Count} checks: {cPass} passed, {cFail} failed, {cWarn} with observations, {cNa} not applicable.", "Normal", cFail > 0 ? StatusColor(StageStatus.Fail) : null, bold: cFail > 0));
-				body.Append(ChecksTable(r.Checks));
-				body.Append(PageBreak());
+				body.Append(Para($"{checks.Count} checks: {cFail} failed, {cWarn} with observations, {cPass} passed, {cNa} not applicable. A failed check fails the card; an observation needs attention but does not by itself fail it.", "Normal", cFail > 0 ? StatusColor(StageStatus.Fail) : null, bold: cFail > 0));
+				body.Append(ChecksTable(checks, r.Interface));
 			}
 
 			// ── Details ──────────────────────────────────────────────────
@@ -107,42 +122,34 @@ namespace TLV_Parser
 			for (int i = 0; i < stages.Count; i++)
 			{
 				var s = stages[i];
+				bool problem = s.Status is StageStatus.Fail or StageStatus.Warn;
 				body.Append(Bookmark($"stage{i + 1}", i + 1));
-				body.Append(Para($"{i + 1}. {s.Name} — {StatusText(s.Status)}", "Heading2", StatusColor(s.Status)));
-				body.Append(Para("What this step does", "Heading3"));
-				body.Append(Para(Describe(s.Name), "Normal"));
-				body.Append(Para("Result", "Heading3"));
+				body.Append($"<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr>{Run($"{i + 1}. {s.Name} — {StatusText(s.Status)}   ", StatusColor(s.Status))}{Link("results", "↑ back to the results table", "7A7A7A")}</w:p>");
+				if (problem) body.Append(Para(Describe(s.Name), "Normal", "595959"));
 				body.Append(Para(s.Summary, "Normal", StatusColor(s.Status), bold: true));
-				if (s.Evidence.Count > 0)
-				{
-					body.Append(Para("Commands sent, data received and working", "Heading3"));
-					body.Append(Evidence(s.Evidence));
-				}
-				if (s.Status is StageStatus.Fail or StageStatus.Warn)
+				if (s.Evidence.Count > 0) body.Append(Evidence(s.Evidence));
+				if (problem)
 				{
 					body.Append(Para("Suggested action", "Heading3"));
 					body.Append(Para(StageRemedy(s), "Normal"));
 				}
-				body.Append(BackLink());
 			}
-			if (r.Checks.Count > 0)
+			// Passed and not-applicable checks are complete in the table; only the
+			// failures and observations get an entry with their findings and remedy.
+			if (checks.Any(HasCheckDetails))
 			{
 				body.Append(Para("Validation check details", "Heading1"));
-				body.Append(Para("One entry per check, in the order of the table: what the check verifies, what was found, and for a failure or observation what to do about it.", "Normal"));
-				for (int i = 0; i < r.Checks.Count; i++)
+				for (int i = 0; i < checks.Count; i++)
 				{
-					var c = r.Checks[i];
+					var c = checks[i];
+					if (!HasCheckDetails(c)) continue;
 					var st = CheckStage(c.Status);
 					body.Append(Bookmark($"check{i + 1}", 5000 + i));
-					body.Append(Para($"{i + 1}. {c.Id} — {CheckText(c.Status)}", "Heading2", c.Status == PvtStatus.NotApplicable ? "7A7A7A" : StatusColor(st)));
-					body.Append(Para(c.Description, "Normal"));
+					body.Append($"<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr>{Run($"{i + 1}. {c.Id} — {CheckText(c.Status)}   ", StatusColor(st))}{Link("checks", "↑ back to the validation checks", "7A7A7A")}</w:p>");
+					body.Append(Para(c.Description, "Normal", "595959"));
 					foreach (var line in c.Lines) body.Append(Mono(line));
-					if (c.Status is PvtStatus.Fail or PvtStatus.Warn)
-					{
-						body.Append(Para("Suggested action", "Heading3"));
-						body.Append(Para(PvtChecks.Suggestion(c), "Normal"));
-					}
-					body.Append($"<w:p><w:pPr><w:pStyle w:val=\"Normal\"/></w:pPr>{Link("checks", "↑ back to the validation checks")}</w:p>");
+					body.Append(Para("Suggested action", "Heading3"));
+					body.Append(Para(PvtChecks.Suggestion(c), "Normal"));
 				}
 			}
 			if (r.Warnings.Count > 0)
@@ -152,9 +159,19 @@ namespace TLV_Parser
 			}
 			body.Append(Bookmark("top", 9999));
 
-			var bytes = Package(Document(body.ToString()));
+			// Glossary: the abbreviations this report uses, in plain words.
+			string plain = System.Text.RegularExpressions.Regex.Replace(body.ToString(), "<[^>]+>", " ");
+			var terms = Glossary.UsedIn(System.Net.WebUtility.HtmlDecode(plain));
+			if (terms.Count > 0)
+			{
+				body.Append(Para("Glossary", "Heading1"));
+				body.Append(Para("The abbreviations used in this report.", "Normal"));
+				body.Append(KeyValueTable(terms.Select(t => (t.Term, t.Meaning))));
+			}
+
+			var xml = Document(body.ToString());
 			_maskFrom = null; _maskTo = null;
-			return bytes;
+			return xml;
 		}
 
 		// ── Stage explanations, in plain words ────────────────────────────
@@ -216,7 +233,7 @@ namespace TLV_Parser
 			=> $"<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>{Run(text, color, bold)}</w:p>";
 
 		private static string Mono(string text)
-			=> $"<w:p><w:pPr><w:pStyle w:val=\"Code\"/></w:pPr>{Run(text, size: "18")}</w:p>";
+			=> $"<w:p><w:pPr><w:pStyle w:val=\"Code\"/></w:pPr>{Run(text, size: "16")}</w:p>";
 
 		private static string PageBreak() => "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>";
 
@@ -224,6 +241,100 @@ namespace TLV_Parser
 
 		private static string Link(string anchor, string text, string? color = null)
 			=> $"<w:hyperlink w:anchor=\"{anchor}\" w:history=\"1\"><w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/>{(color != null ? $"<w:color w:val=\"{color}\"/>" : "")}</w:rPr><w:t xml:space=\"preserve\">{Esc(text)}</w:t></w:r></w:hyperlink>";
+
+		// Failures first (contact, then contactless), then warnings, passes and the rest;
+		// within a block the run order is kept.
+		private static List<T> Ordered<T>(IEnumerable<T> items, Func<T, int> rank, Func<T, string> name, string runInterface) =>
+			items.Select((x, i) => (x, i)).OrderBy(p => rank(p.x)).ThenBy(p => IfaceRank(name(p.x), runInterface)).ThenBy(p => p.i).Select(p => p.x).ToList();
+
+		private static int IfaceRank(string name, string runInterface) =>
+			name.StartsWith("Contactless", StringComparison.OrdinalIgnoreCase) ? 1 : name.StartsWith("Contact", StringComparison.OrdinalIgnoreCase) ? 0 : runInterface == "contactless" ? 1 : 0;
+
+		private static int StageRank(StageStatus s) => s switch { StageStatus.Fail => 0, StageStatus.Warn => 1, StageStatus.Pass => 2, StageStatus.Info => 3, _ => 4 };
+		private static int CheckRank(PvtStatus s) => s switch { PvtStatus.Fail => 0, PvtStatus.Warn => 1, PvtStatus.Pass => 2, _ => 3 };
+		private static bool HasCheckDetails(PvtCheck c) => c.Status is PvtStatus.Fail or PvtStatus.Warn;
+
+		// The block heading row of a sorted table: "FAILED — CONTACT", "WARNINGS", "PASSED", ...
+		private static string BlockTitle(int rank, string name, string runInterface, bool checks)
+		{
+			if (rank == 0) return "FAILED — " + (IfaceRank(name, runInterface) == 1 ? "CONTACTLESS" : "CONTACT");
+			return rank switch { 1 => checks ? "OBSERVATIONS" : "WARNINGS", 2 => "PASSED", _ => checks ? "NOT APPLICABLE" : "INFORMATIONAL AND NOT RUN" };
+		}
+
+		private static string BlockRow(string title, int count, string? shade, string color, string width = "9600") =>
+			$"<w:tr><w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/><w:gridSpan w:val=\"4\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{shade ?? "F2F2F2"}\"/></w:tcPr>{Para($"{title} ({count})", "Normal", color, bold: true)}</w:tc></w:tr>";
+
+		// What the run was, in the operator's words.
+		public static string ReportKind(CardReadResult r, LiveTransactionResult? txn)
+		{
+			var parts = new List<string>();
+			if (txn != null) parts.Add(txn.OdaOnly ? "Offline data authentication" : "EMV transaction");
+			if (r.OfflineTests.Any(t => !CvvTests.IsCvvTest(t.Id))) parts.Add("offline cryptography tests");
+			if (r.OfflineTests.Any(t => CvvTests.IsCvvTest(t.Id))) parts.Add("CVV / CVC tests");
+			if (parts.Count == 0) return "Card read";
+			string s = string.Join(" + ", parts);
+			return char.ToUpperInvariant(s[0]) + s.Substring(1);
+		}
+
+		// One row per test case the run performed, per interface: the card read
+		// or transaction, the validation checks, then each offline / CVV test.
+		private static string TestCasesTable(CardReadResult r, LiveTransactionResult? txn, IReadOnlyList<StageResult> stages)
+		{
+			static string[] Parts(string name) => name.Split(" · ");
+			static bool IsIface(string s) => s is "Contact" or "Contactless";
+			var ifaces = stages.Select(s => Parts(s.Name)[0]).Where(IsIface).Distinct().OrderBy(x => x == "Contactless" ? 1 : 0).ToList();
+			if (ifaces.Count == 0) ifaces.Add(r.Interface == "contactless" ? "Contactless" : "Contact");
+			bool two = stages.Any(s => IsIface(Parts(s.Name)[0]));
+			var rows = new List<(string Case, string Iface, string Verdict, StageStatus Status, string Result)>();
+			string V(StageStatus s) => s switch { StageStatus.Fail => "FAIL", StageStatus.NotRun => "N/A", _ => "PASS" };
+			foreach (var iface in ifaces)
+			{
+				// The run's own steps: not under a test name.
+				var own = stages.Where(s =>
+				{
+					var p = Parts(s.Name);
+					if (two && p[0] != iface) return false;
+					string first = two ? (p.Length > 1 ? p[1] : "") : p[0];
+					return !(p.Length > (two ? 2 : 1) && OfflineTests.IsTestName(first));
+				}).ToList();
+				if (own.Count > 0 && (txn != null || r.OfflineTests.Count == 0))
+				{
+					var done = own.Where(s => s.Status != StageStatus.NotRun).Select(s => two ? string.Join(" · ", Parts(s.Name).Skip(1)) : s.Name).ToList();
+					var st = own.Any(s => s.Status == StageStatus.Fail) ? StageStatus.Fail : StageStatus.Pass;
+					string kind = txn == null ? "Card read" : txn.OdaOnly ? "Offline data authentication" : "EMV transaction";
+					rows.Add((kind, iface, V(st), st, string.Join(" → ", done)));
+				}
+				var checks = r.Checks.Where(c => !two || c.Group.StartsWith(iface + " ·", StringComparison.Ordinal) || iface == "Contact" && !c.Group.StartsWith("Contact")).ToList();
+				if (checks.Count > 0)
+				{
+					int f = checks.Count(c => c.Status == PvtStatus.Fail), w = checks.Count(c => c.Status == PvtStatus.Warn), p = checks.Count(c => c.Status == PvtStatus.Pass), na = checks.Count(c => c.Status == PvtStatus.NotApplicable);
+					var st = f > 0 ? StageStatus.Fail : StageStatus.Pass;
+					rows.Add(($"Validation checks ({checks.Count})", iface, V(st), st, $"{f} failed, {w} observations, {p} passed, {na} not applicable" + (f > 0 ? ": " + string.Join(", ", checks.Where(c => c.Status == PvtStatus.Fail).Select(c => c.Id)) : "")));
+				}
+				foreach (var t in r.OfflineTests.Where(t => (t.Interface == "contactless" ? "Contactless" : "Contact") == iface))
+					rows.Add((t.Name + (CvvTests.IsCvvTest(t.Id) ? "" : " test"), iface, t.Status switch { StageStatus.Pass => "PASS", StageStatus.Fail => "FAIL", StageStatus.Warn => "NOT VERIFIED", _ => "N/A" }, t.Status, t.Summary));
+			}
+			var sb = new StringBuilder($"<w:tbl><w:tblPr><w:tblW w:w=\"9600\" w:type=\"dxa\"/>{TableBorders}<w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"450\"/><w:gridCol w:w=\"2350\"/><w:gridCol w:w=\"1200\"/><w:gridCol w:w=\"1100\"/><w:gridCol w:w=\"4500\"/></w:tblGrid>");
+			sb.Append("<w:tr><w:trPr><w:tblHeader/></w:trPr>")
+			  .Append(Cell(Para("#", "Normal", bold: true), "E7E6E6", "450"))
+			  .Append(Cell(Para("Test case", "Normal", bold: true), "E7E6E6", "2350"))
+			  .Append(Cell(Para("Interface", "Normal", bold: true), "E7E6E6", "1200"))
+			  .Append(Cell(Para("Verdict", "Normal", bold: true), "E7E6E6", "1100"))
+			  .Append(Cell(Para("What was done / result", "Normal", bold: true), "E7E6E6", "4500"))
+			  .Append("</w:tr>");
+			for (int i = 0; i < rows.Count; i++)
+			{
+				var x = rows[i];
+				sb.Append("<w:tr>")
+				  .Append(Cell(Para((i + 1).ToString(), "Normal"), null, "450"))
+				  .Append(Cell(Para(x.Case, "Normal", bold: true), null, "2350"))
+				  .Append(Cell(Para(x.Iface, "Normal"), null, "1200"))
+				  .Append(Cell(Para(x.Verdict, "Normal", StatusColor(x.Status), bold: true), StatusShade(x.Status), "1100"))
+				  .Append(Cell(Para(x.Result, "Normal", x.Status == StageStatus.Fail ? StatusColor(x.Status) : null), null, "4500"))
+				  .Append("</w:tr>");
+			}
+			return sb.Append("</w:tbl>").Append(Para("", "Normal")).ToString();
+		}
 
 		private static string BackLink() => $"<w:p><w:pPr><w:pStyle w:val=\"Normal\"/></w:pPr>{Link("results", "↑ back to the results table")}</w:p>";
 
@@ -249,7 +360,7 @@ namespace TLV_Parser
 			return sb.Append("</w:tbl>").Append(Para("", "Normal")).ToString();
 		}
 
-		private static string ResultsTable(IReadOnlyList<StageResult> stages)
+		private static string ResultsTable(IReadOnlyList<StageResult> stages, string runInterface)
 		{
 			var sb = new StringBuilder($"<w:p><w:bookmarkStart w:id=\"9000\" w:name=\"results\"/><w:bookmarkEnd w:id=\"9000\"/></w:p><w:tbl><w:tblPr><w:tblW w:w=\"9600\" w:type=\"dxa\"/>{TableBorders}<w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"500\"/><w:gridCol w:w=\"2900\"/><w:gridCol w:w=\"1100\"/><w:gridCol w:w=\"5100\"/></w:tblGrid>");
 			sb.Append("<w:tr><w:trPr><w:tblHeader/></w:trPr>")
@@ -258,9 +369,17 @@ namespace TLV_Parser
 			  .Append(Cell(Para("Status", "Normal", bold: true), "E7E6E6", "1100"))
 			  .Append(Cell(Para("Result", "Normal", bold: true), "E7E6E6", "5100"))
 			  .Append("</w:tr>");
+			string? block = null;
 			for (int i = 0; i < stages.Count; i++)
 			{
 				var s = stages[i];
+				string title = BlockTitle(StageRank(s.Status), s.Name, runInterface, checks: false);
+				if (title != block)
+				{
+					block = title;
+					int n = stages.Count(x => BlockTitle(StageRank(x.Status), x.Name, runInterface, false) == title);
+					sb.Append(BlockRow(title, n, StatusShade(s.Status), StatusColor(s.Status)));
+				}
 				sb.Append("<w:tr>")
 				  .Append(Cell(Para((i + 1).ToString(), "Normal"), null, "500"))
 				  .Append(Cell($"<w:p>{Link($"stage{i + 1}", s.Name)}</w:p>", null, "2900"))
@@ -271,33 +390,60 @@ namespace TLV_Parser
 			return sb.Append("</w:tbl>").Append(Para("", "Normal")).ToString();
 		}
 
-		private static string ChecksTable(IReadOnlyList<PvtCheck> checks)
+		private static string ChecksTable(IReadOnlyList<PvtCheck> checks, string runInterface)
 		{
-			var sb = new StringBuilder($"<w:p><w:bookmarkStart w:id=\"9001\" w:name=\"checks\"/><w:bookmarkEnd w:id=\"9001\"/></w:p><w:tbl><w:tblPr><w:tblW w:w=\"9600\" w:type=\"dxa\"/>{TableBorders}<w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"500\"/><w:gridCol w:w=\"2100\"/><w:gridCol w:w=\"1300\"/><w:gridCol w:w=\"1300\"/><w:gridCol w:w=\"4400\"/></w:tblGrid>");
+			var sb = new StringBuilder($"<w:p><w:bookmarkStart w:id=\"9001\" w:name=\"checks\"/><w:bookmarkEnd w:id=\"9001\"/></w:p><w:tbl><w:tblPr><w:tblW w:w=\"9600\" w:type=\"dxa\"/>{TableBorders}<w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"650\"/><w:gridCol w:w=\"2450\"/><w:gridCol w:w=\"1300\"/><w:gridCol w:w=\"5200\"/></w:tblGrid>");
 			sb.Append("<w:tr><w:trPr><w:tblHeader/></w:trPr>")
-			  .Append(Cell(Para("#", "Normal", bold: true), "E7E6E6", "500"))
-			  .Append(Cell(Para("Check", "Normal", bold: true), "E7E6E6", "2100"))
-			  .Append(Cell(Para("Group", "Normal", bold: true), "E7E6E6", "1300"))
+			  .Append(Cell(Para("#", "Normal", bold: true), "E7E6E6", "650"))
+			  .Append(Cell(Para("Check", "Normal", bold: true), "E7E6E6", "2450"))
 			  .Append(Cell(Para("Status", "Normal", bold: true), "E7E6E6", "1300"))
-			  .Append(Cell(Para("Result", "Normal", bold: true), "E7E6E6", "4400"))
+			  .Append(Cell(Para("Result", "Normal", bold: true), "E7E6E6", "5200"))
 			  .Append("</w:tr>");
-			string? group = null;
+			string? block = null;
 			for (int i = 0; i < checks.Count; i++)
 			{
 				var c = checks[i];
 				var st = CheckStage(c.Status);
 				string grey = c.Status == PvtStatus.NotApplicable ? "7A7A7A" : "000000";
-				if (c.Group != group)
+				string title = BlockTitle(CheckRank(c.Status), c.Group, runInterface, checks: true);
+				if (title != block)
 				{
-					group = c.Group;
-					sb.Append("<w:tr>").Append($"<w:tc><w:tcPr><w:tcW w:w=\"9600\" w:type=\"dxa\"/><w:gridSpan w:val=\"5\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:tcPr>{Para(group, "Normal", bold: true)}</w:tc>").Append("</w:tr>");
+					block = title;
+					int n = checks.Count(x => BlockTitle(CheckRank(x.Status), x.Group, runInterface, true) == title);
+					sb.Append(BlockRow(title, n, StatusShade(st), c.Status == PvtStatus.NotApplicable ? grey : StatusColor(st)));
 				}
+				bool details = HasCheckDetails(c);
+				// The check's group (interface and area) in small grey under its id.
+				string idCell = (details ? $"<w:p>{Link($"check{i + 1}", c.Id)}</w:p>" : Para(c.Id, "Normal", grey == "7A7A7A" ? grey : null))
+					+ (c.Group.Length > 0 ? $"<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr>{Run(c.Group, "7A7A7A", size: "16")}</w:p>" : "");
 				sb.Append("<w:tr>")
-				  .Append(Cell(Para((i + 1).ToString(), "Normal", grey), null, "500"))
-				  .Append(Cell($"<w:p>{Link($"check{i + 1}", c.Id, c.Status == PvtStatus.NotApplicable ? grey : null)}</w:p>", null, "2100"))
-				  .Append(Cell(Para(c.Group, "Normal", grey), null, "1300"))
+				  .Append(Cell(Para((i + 1).ToString(), "Normal", grey), null, "650"))
+				  .Append(Cell(idCell, null, "2450"))
 				  .Append(Cell(Para(CheckText(c.Status), "Normal", c.Status == PvtStatus.NotApplicable ? grey : StatusColor(st), bold: c.Status != PvtStatus.NotApplicable), StatusShade(st), "1300"))
-				  .Append(Cell($"<w:p>{Run(Plain(c.Summary) + "    ", c.Status == PvtStatus.NotApplicable ? grey : StatusColor(st))}{Link($"check{i + 1}", "details", grey == "7A7A7A" ? grey : null)}</w:p>", null, "4400"))
+				  .Append(Cell(details ? $"<w:p>{Run(Plain(c.Summary) + "    ", StatusColor(st))}{Link($"check{i + 1}", "details")}</w:p>" : Para(Plain(c.Summary), "Normal", grey == "7A7A7A" ? grey : null), null, "5200"))
+				  .Append("</w:tr>");
+			}
+			return sb.Append("</w:tbl>").Append(Para("", "Normal")).ToString();
+		}
+
+		private static string OfflineTestsTable(IReadOnlyList<OfflineTestResult> tests)
+		{
+			var sb = new StringBuilder($"<w:tbl><w:tblPr><w:tblW w:w=\"9600\" w:type=\"dxa\"/>{TableBorders}<w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"500\"/><w:gridCol w:w=\"2200\"/><w:gridCol w:w=\"1300\"/><w:gridCol w:w=\"5600\"/></w:tblGrid>");
+			sb.Append("<w:tr><w:trPr><w:tblHeader/></w:trPr>")
+			  .Append(Cell(Para("#", "Normal", bold: true), "E7E6E6", "500"))
+			  .Append(Cell(Para("Test", "Normal", bold: true), "E7E6E6", "2200"))
+			  .Append(Cell(Para("Verdict", "Normal", bold: true), "E7E6E6", "1300"))
+			  .Append(Cell(Para("Result", "Normal", bold: true), "E7E6E6", "5600"))
+			  .Append("</w:tr>");
+			for (int i = 0; i < tests.Count; i++)
+			{
+				var t = tests[i];
+				string verdict = t.Status switch { StageStatus.Pass => "PASS", StageStatus.Fail => "FAIL", StageStatus.Warn => "NOT VERIFIED", _ => "N/A" };
+				sb.Append("<w:tr>")
+				  .Append(Cell(Para((i + 1).ToString(), "Normal"), null, "500"))
+				  .Append(Cell(Para(t.Label, "Normal", bold: true), null, "2200"))
+				  .Append(Cell(Para(verdict, "Normal", StatusColor(t.Status), bold: true), StatusShade(t.Status), "1300"))
+				  .Append(Cell(Para(t.Summary, "Normal", t.Status == StageStatus.Fail ? StatusColor(t.Status) : null), null, "5600"))
 				  .Append("</w:tr>");
 			}
 			return sb.Append("</w:tbl>").Append(Para("", "Normal")).ToString();
@@ -333,8 +479,8 @@ namespace TLV_Parser
 				{
 					string name = line.Substring(2).Trim();
 					string? apdu = i + 1 < lines.Count && lines[i + 1].StartsWith("  ") && HexUtil.IsHex(lines[i + 1].Trim()) ? lines[i + 1].Trim() : null;
-					sb.Append(Para("Sent to card: " + name, "Normal", bold: true));
-					if (apdu != null) { sb.Append(Mono("→ " + apdu)); sb.Append(Para(ApduParts(apdu), "Normal")); i++; }
+					sb.Append(Para("Sent to card: " + name + (apdu != null ? " — " + ApduParts(apdu) : ""), "Normal", bold: true));
+					if (apdu != null) { sb.Append(Mono("→ " + apdu)); i++; }
 				}
 				else if (line.StartsWith("< "))
 				{
@@ -344,9 +490,8 @@ namespace TLV_Parser
 					if (paren > 0) { note = rest.Substring(paren + 3).TrimEnd(')'); rest = rest.Substring(0, paren).Trim(); }
 					int sp = rest.LastIndexOf(' ');
 					if (sp > 0) { sw = rest.Substring(sp + 1); data = rest.Substring(0, sp); } else if (rest.Length == 4) { sw = rest; data = ""; }
-					sb.Append(Para("Received from card:", "Normal", bold: true));
+					sb.Append(Para($"Received from card: {(data.Length > 0 ? data.Length / 2 + " bytes of data, " : "no data, ")}status word {sw}{(sw.Length == 4 ? " (" + (note.Length > 0 ? note : EmvCardReader.SwText(sw)) + ")" : "")}", "Normal", sw.Length == 4 && sw != "9000" && !sw.StartsWith("61") ? StatusColor(StageStatus.Warn) : null, bold: true));
 					if (data.Length > 0) sb.Append(Mono("← " + data));
-					sb.Append(Para($"{(data.Length > 0 ? data.Length / 2 + " bytes of data, " : "No data, ")}status word {sw}{(sw.Length == 4 ? " (" + (note.Length > 0 ? note : EmvCardReader.SwText(sw)) + ")" : "")}", "Normal", sw.Length == 4 && sw != "9000" && !sw.StartsWith("61") ? StatusColor(StageStatus.Warn) : null));
 				}
 				else sb.Append(Mono(line));
 			}
@@ -399,24 +544,20 @@ namespace TLV_Parser
 
 		// PASS or FAIL, nothing else: one failed stage fails the report even if
 		// the transaction itself was approved afterwards.
-		private static string VerdictBox(string verdict, StageStatus status, IReadOnlyList<StageResult> stages)
+		// PASS or FAIL and nothing else: the reasons live in the results and details.
+		private static string VerdictBox(StageStatus status)
 		{
 			bool fail = status == StageStatus.Fail;
 			string headline = fail ? "FAIL" : "PASS";
-			string reason = fail
-				? "Failed: " + string.Join("; ", stages.Where(s => s.Status == StageStatus.Fail).Select(s => s.Name).Concat(_failedChecks.Select(c => "validation check " + c)))
-				: verdict;
 			return $"<w:tbl><w:tblPr><w:tblW w:w=\"9600\" w:type=\"dxa\"/>{TableBorders}<w:tblCellMar><w:top w:w=\"120\" w:type=\"dxa\"/><w:left w:w=\"160\" w:type=\"dxa\"/><w:bottom w:w=\"120\" w:type=\"dxa\"/><w:right w:w=\"160\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w=\"9600\"/></w:tblGrid><w:tr>"
-				 + Cell($"<w:p>{Run(headline, fail ? StatusColor(StageStatus.Fail) : "000000", bold: true, size: "36")}</w:p><w:p>{Run(reason, fail ? StatusColor(StageStatus.Fail) : "000000")}</w:p>", fail ? StatusShade(StageStatus.Fail) : null, "9600") + "</w:tr></w:tbl>" + Para("", "Normal");
+				 + Cell($"<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\"/></w:pPr>{Run(headline, fail ? StatusColor(StageStatus.Fail) : "000000", bold: true, size: "36")}</w:p>", fail ? StatusShade(StageStatus.Fail) : null, "9600") + "</w:tr></w:tbl>" + Para("", "Normal");
 		}
 
 		// The one-word verdict used in the report and its file name.
 		public static string Verdict(CardReadResult r) => r.Stages.Any(s => s.Status == StageStatus.Fail) || r.Checks.Any(c => c.Status == PvtStatus.Fail) ? "FAIL" : "PASS";
 
-		[ThreadStatic] private static List<string> _failedChecks = new();
 		private static StageStatus VerdictStatus(CardReadResult r, LiveTransactionResult? txn)
 		{
-			_failedChecks = r.Checks.Where(c => c.Status == PvtStatus.Fail).Select(c => c.Id).ToList();
 			return Verdict(r) == "FAIL" ? StageStatus.Fail : StageStatus.Pass;
 		}
 
@@ -439,14 +580,14 @@ namespace TLV_Parser
 
 		private static string Styles() =>
 			$"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{W}\">" +
-			"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Cambria\" w:hAnsi=\"Cambria\" w:cs=\"Cambria\"/><w:noProof/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"100\" w:line=\"264\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>" +
+			"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Cambria\" w:hAnsi=\"Cambria\" w:cs=\"Cambria\"/><w:noProof/><w:sz w:val=\"20\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"40\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>" +
 			"<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>" +
 			"<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"60\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"44\"/></w:rPr></w:style>" +
 			"<w:style w:type=\"paragraph\" w:styleId=\"Subtitle\"><w:name w:val=\"Subtitle\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"360\"/></w:pPr><w:rPr><w:sz w:val=\"22\"/></w:rPr></w:style>" +
-			"<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"320\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style>" +
-			"<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"280\" w:after=\"80\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/></w:rPr></w:style>" +
-			"<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"160\" w:after=\"40\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style>" +
-			"<w:style w:type=\"paragraph\" w:styleId=\"Code\"><w:name w:val=\"Code\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F5F7FA\"/><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"18\"/></w:rPr></w:style>" +
+			"<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"80\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style>" +
+			"<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"160\" w:after=\"40\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr></w:style>" +
+			"<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"60\" w:after=\"20\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr></w:style>" +
+			"<w:style w:type=\"paragraph\" w:styleId=\"Code\"><w:name w:val=\"Code\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F5F7FA\"/><w:spacing w:after=\"0\" w:line=\"228\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"16\"/></w:rPr></w:style>" +
 			"<w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/><w:rPr><w:u w:val=\"single\"/></w:rPr></w:style>" +
 			"</w:styles>";
 

@@ -126,7 +126,7 @@ namespace TLV_Parser
 		{
 			if (!TryValidate(out var inputs, out string error))
 			{
-				MessageBox.Show(error, "Validation Failed",
+				Msg.Show(error, "Validation Failed",
 					MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				return;
 			}
@@ -169,13 +169,13 @@ namespace TLV_Parser
 			}
 			catch (CryptographicException ex)
 			{
-				MessageBox.Show(
+				Msg.Show(
 					$"Unable to generate a {inputs.LengthBits}-bit key on this machine.\n\n{ex.Message}",
 					"Key Generation Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show($"Unexpected error:\n\n{ex.Message}",
+				Msg.Show($"Unexpected error:\n\n{ex.Message}",
 					"Generation Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 			finally
@@ -190,7 +190,7 @@ namespace TLV_Parser
 		{
 			if (_lastCa == null)
 			{
-				MessageBox.Show(
+				Msg.Show(
 					"Generate a CA record first, then click Save.",
 					"Nothing to Save", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				return;
@@ -250,11 +250,11 @@ namespace TLV_Parser
 				try
 				{
 					CaKeyStore.Current.Add(_lastCa.Scheme, _lastCa.Rid, _lastCa.CaIndex, _lastCa.ModulusHex, _lastCa.ExponentHex,
-						$"Generated on the CA tab: {_lastCa.FileName}");
+						$"Generated on the CA tab: {_lastCa.FileName}", _lastCa.Expiry ?? "");
 				}
 				catch (Exception ex)
 				{
-					MessageBox.Show($"The CA record was saved but could not be added to the CA dictionary.\n\n{ex.Message}",
+					Msg.Show($"The CA record was saved but could not be added to the CA dictionary.\n\n{ex.Message}",
 						"CA Dictionary", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				}
 
@@ -269,7 +269,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show($"Could not save files:\n\n{ex.Message}",
+				Msg.Show($"Could not save files:\n\n{ex.Message}",
 					"Save Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}
@@ -337,7 +337,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show(
+				Msg.Show(
 					$"Could not parse the selected file as a CA record.\n\n{ex.Message}",
 					"CA Parse Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 			}

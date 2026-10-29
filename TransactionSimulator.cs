@@ -38,6 +38,7 @@ namespace TLV_Parser
 		public bool AppBlocked, PinBlocked;
 		public int PinTryCounter = 3, PinTryLimit = 3;
 		public string Pin = "1234";
+		public EmvCrypto.ScriptMacOrder ScriptMacOrder = EmvCrypto.ScriptMacOrder.Emv;   // the order this card's applet checks
 		public bool IssuerAuthPerformed, IssuerAuthFailed;
 		public string FirstAc = "", SecondAc = "";
 		public readonly Dictionary<string, string> PutData = new();
@@ -123,8 +124,8 @@ namespace TLV_Parser
 			return "9000";
 		}
 
-		// Issuer script command with secure messaging. MAC over ATC || ARQC || header || data
-		// with SK-SMI diversified by the ARQC; data encrypted with SK-SMC (3DES ECB).
+		// Issuer script command with secure messaging. MAC over header || ATC || ARQC || data
+		// (EMV order; Legacy on request) with SK-SMI diversified by the ARQC; data encrypted with SK-SMC (3DES ECB).
 		public string Script(string cla, string ins, string p1, string p2, string dataHex, int macBytes)
 		{
 			if (LastArqc.Length == 0) return "6985";
@@ -135,7 +136,7 @@ namespace TLV_Parser
 			if (total < macBytes) return "6700";
 			string payload = dataHex.Substring(0, (total - macBytes) * 2), mac = dataHex.Substring((total - macBytes) * 2);
 			string header = cla + ins + p1 + p2 + total.ToString("X2");
-			string expected = EmvCrypto.Mac(skMac, Atc.ToString("X4") + LastArqc + header + payload, true, macBytes);
+			string expected = EmvCrypto.Mac(skMac, EmvCrypto.ScriptMacInput(header, Atc.ToString("X4"), LastArqc, payload, ScriptMacOrder), true, macBytes);
 			if (!expected.Equals(mac, StringComparison.OrdinalIgnoreCase)) { Log.Add($"card: script {ins} MAC WRONG"); return "6982"; }
 
 			switch (ins)
@@ -176,7 +177,7 @@ namespace TLV_Parser
 	// ── The terminal and issuer host ─────────────────────────────────────
 	public static class TransactionSimulator
 	{
-		public const string Group = "Transactions";
+		public const string Group = "Simulated transactions";   // played against a card the tool models from the prepared data, not a real chip
 
 		private sealed class Session
 		{
@@ -187,7 +188,7 @@ namespace TLV_Parser
 			public Session(CardImage img, TestKeys keys, TerminalParams t)
 			{
 				Img = img; Keys = keys; T = t;
-				Card = new SimulatedCard(img, keys.Method, t.Un);
+				Card = new SimulatedCard(img, keys.Method, t.Un) { ScriptMacOrder = keys.ScriptMacOrder };
 				string pan = img.PanDigits ?? "", psn = img.Psn ?? "00";
 				MkAc = EmvCrypto.DeriveMasterKey(pan, psn, keys.ImkAc);
 				MkSmi = EmvCrypto.DeriveMasterKey(pan, psn, keys.ImkSmi);
@@ -196,7 +197,7 @@ namespace TLV_Parser
 			public string Send(string label, string capdu, Func<string> card)
 			{
 				string r = card();
-				Trace.Add($"> {label,-22} {capdu}");
+				Trace.Add($"> {label,-22} {EmvCardReader.MaskPlaintextPin(capdu)}");
 				Trace.Add($"< {r}");
 				return r;
 			}
@@ -208,7 +209,7 @@ namespace TLV_Parser
 			var list = new List<CheckResult>();
 			if (img.First("8000") == null || img.PanDigits == null)
 			{
-				list.Add(New("T-00", "Transactions").Set(CheckStatus.NotRun, "DGI 8000 or PAN missing: no card to simulate"));
+				list.Add(New("T-00", "Simulated transactions").Set(CheckStatus.NotRun, "DGI 8000 or PAN missing: no card to simulate"));
 				return list;
 			}
 			list.Add(OnlineApproval(img, keys, t));
@@ -326,7 +327,7 @@ namespace TLV_Parser
 			string skMac = EmvCrypto.SessionKeyForScript(s.MkSmi, s.Arqc);
 			int total = payload.Length / 2 + macBytes;
 			string header = "84" + ins + p1 + p2 + total.ToString("X2");
-			string mac = EmvCrypto.Mac(skMac, s.Atc + s.Arqc + header + payload, true, macBytes);
+			string mac = EmvCrypto.Mac(skMac, EmvCrypto.ScriptMacInput(header, s.Atc, s.Arqc, payload, s.Keys.ScriptMacOrder), true, macBytes);
 			if (tamper) mac = HexUtil.Hex(EmvCrypto.Xor(HexUtil.Bytes(mac), HexUtil.Bytes("01".PadRight(mac.Length, '0'))));
 			string data = payload + mac;
 			return s.Send($"SCRIPT 84 {ins}", header + data, () => s.Card.Script("84", ins, p1, p2, data, macBytes));

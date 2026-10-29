@@ -89,7 +89,7 @@ namespace TLV_Parser
 		{
 			if (!TryValidateCreate(out var inputs, out string error))
 			{
-				MessageBox.Show(error, "Validation Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+				Msg.Show(error, "Validation Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 				return;
 			}
 
@@ -107,12 +107,12 @@ namespace TLV_Parser
 			}
 			catch (CryptographicException ex)
 			{
-				MessageBox.Show($"Unable to generate a {inputs.LengthBits}-bit key.\n\n{ex.Message}",
+				Msg.Show($"Unable to generate a {inputs.LengthBits}-bit key.\n\n{ex.Message}",
 					"Key Generation Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show($"Unexpected error:\n\n{ex.Message}",
+				Msg.Show($"Unexpected error:\n\n{ex.Message}",
 					"Creation Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 			finally
@@ -199,7 +199,7 @@ namespace TLV_Parser
 		{
 			if (_lastRequest == null)
 			{
-				MessageBox.Show("Create an IPK request first, then click Export.",
+				Msg.Show("Create an IPK request first, then click Export.",
 					"Nothing to Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				return;
 			}
@@ -236,7 +236,7 @@ namespace TLV_Parser
 			}
 			catch (Exception ex)
 			{
-				MessageBox.Show($"Could not export the IPK request.\n\n{ex.Message}",
+				Msg.Show($"Could not export the IPK request.\n\n{ex.Message}",
 					"Export Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
 			}
 		}

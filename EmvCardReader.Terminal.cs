@@ -54,10 +54,16 @@ namespace TLV_Parser
 			// CDOL1 / CDOL2 belong to GENERATE AC; an EMV-mode contactless card
 			// (qVSDC and alike) completes in the GPO and has no GENERATE AC, so
 			// they are not mandatory there.
+			// A card that completed in the GPO with no AFL (qUICS / qVSDC online
+			// only, no ODA requested) has no records to read: the AFL and the ODA
+			// data are not mandatory then.
 			bool genAc = r.GpoAc == null;
-			var mandatory = new List<string> { "5A", "5F24", "82", "94" };
+			bool gpoOnly = r.GpoAc != null && r.Afl.Length == 0;
+			var mandatory = new List<string> { "5A", "5F24", "82" };
+			if (!gpoOnly) mandatory.Add("94");
 			if (genAc) mandatory.AddRange(new[] { "8C", "8D" });
-			bool oda = r.Aip.Length == 4 && (Convert.ToInt32(r.Aip.Substring(0, 2), 16) & 0x61) != 0;
+			bool oda = !gpoOnly && r.Aip.Length == 4 && (Convert.ToInt32(r.Aip.Substring(0, 2), 16) & 0x61) != 0;
+			if (gpoOnly) notes.Add("The card completed the transaction in the GPO response with no AFL: no records, so the AFL and ODA data are not required");
 			if (oda) mandatory.AddRange(new[] { "8F", "90", "9F32" });
 			bool contactlessIface = r.Interface == "contactless" || r.GpoAc != null;
 			var missing = mandatory.Where(t => t is "82" or "94" ? (t == "82" ? r.Aip.Length == 0 : r.Afl.Length == 0)
@@ -248,6 +254,15 @@ namespace TLV_Parser
 						o.Results = $"{code:X2}{cond:X2}01"; o.Summary = "Rule says fail CVM processing"; o.Status = StageStatus.Warn; return o;
 					default:   // 01, 03 plaintext offline PIN; 04, 05 enciphered offline PIN (+ signature)
 						bool enciphered = method is 0x04 or 0x05;
+						// No PIN typed in the selection box: ask the operator now.
+						bool prompted = false;
+						if (string.IsNullOrEmpty(offlinePin) && opt.AskPin != null)
+						{
+							prompted = true;
+							r.Trace.Add($"  Offline {(enciphered ? "enciphered" : "plaintext")} PIN required: asking the operator");
+							offlinePin = opt.AskPin(enciphered, r.Data.TryGetValue("9F17", out var tries) ? tries : null) ?? "";
+							r.Trace.Add(offlinePin.Length > 0 ? "  PIN entered by the operator (not shown)" : "  Operator skipped the PIN");
+						}
 						if (string.IsNullOrEmpty(offlinePin))
 						{
 							SetTvr(r, 3, Tvr3PinNotEntered); SetTvr(r, 3, Tvr3CvmNotSuccessful);
@@ -274,6 +289,7 @@ namespace TLV_Parser
 						if (ptcSw == "9000") { ptcAfter = Ber.Find(ptcResp, "9F17") ?? ptcResp; r.Data["9F17"] = ptcAfter; }
 						if (sw == "9000")
 						{
+							if (prompted) opt.PinAccepted?.Invoke(offlinePin);
 							o.PinVerified = true; o.Results = $"{code:X2}{cond:X2}02"; o.Status = StageStatus.Pass;
 							o.Summary = $"Offline {(enciphered ? "enciphered" : "plaintext")} PIN verified (9000); PIN try counter {ptcBefore} → {ptcAfter}";
 						}

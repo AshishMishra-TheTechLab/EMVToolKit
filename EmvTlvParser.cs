@@ -27,6 +27,7 @@ namespace TLV_Parser
 			public int RecordIndex { get; set; } = -1;
 			public string Section { get; set; }
 			public int Depth { get; set; }
+			public bool NotTlv { get; set; }           // a DGI whose content is not a tag list: kept as one raw block
 			public List<TlvData> Children { get; set; } = new List<TlvData>();
 		}
 
@@ -37,7 +38,9 @@ namespace TLV_Parser
 		// Tag names and value decoding come from TagCatalog (JSON files in
 		// <exe>\TagCatalog). The scheme is auto-detected from tag 4F / 84
 		// unless ForcedSchemeName is set.
-		public TagCatalog Catalog { get; set; } = TagCatalog.Current;
+		// Follows TagCatalog.Current (so schemes saved on the Schemes screen apply at once) unless set.
+		public TagCatalog Catalog { get => _catalog ?? TagCatalog.Current; set => _catalog = value; }
+		private TagCatalog? _catalog;
 
 		// null = auto-detect; otherwise a scheme name from schemes.json.
 		public string ForcedSchemeName { get; set; }
@@ -49,8 +52,12 @@ namespace TLV_Parser
 		public string SchemeStatus { get; private set; } = "";
 
 		// ── PUBLIC: PARSE EMV DATA ────────────────────────────────────────
+		// DGIs whose content did not parse as TLV in the last parse, with the reason.
+		public List<string> RawDgis { get; } = new List<string>();
+
 		public List<TlvData> ParseEmvData(string emvData)
 		{
+			RawDgis.Clear();
 			var result = ParseRaw(emvData);
 			SelectScheme(result);
 			ApplyScheme(result);
@@ -107,6 +114,7 @@ namespace TLV_Parser
 			{
 				// 9F26 keeps its fixed label (the node carries a raw block,
 				// not a BER value).
+				if (tlv.NotTlv) continue;   // keeps its "not TLV" label and raw value
 				if (tlv.Tag != "9F26")
 					tlv.TagName = Catalog.ResolveName(tlv.Tag, Scheme);
 
@@ -192,8 +200,23 @@ namespace TLV_Parser
 						tlvData = tlvData.Substring(2);
 					}
 
-					// Pass sectionName so TlvData.Section is set correctly
-					var tlvList = ParseTlv(tlvData, dgi, sectionName, depth: 0);
+					// Pass sectionName so TlvData.Section is set correctly. A DGI that does
+					// not parse as TLV (proprietary or encrypted content) is kept as one raw
+					// block instead of stopping the whole parse.
+					List<TlvData> tlvList;
+					try { tlvList = ParseTlv(tlvData, dgi, sectionName, depth: 0); }
+					catch (ArgumentException ex)
+					{
+						RawDgis.Add($"DGI {dgi}: {ex.Message}");
+						tlvList = new List<TlvData>
+						{
+							new TlvData
+							{
+								Tag = dgi, TagName = $"DGI {dgi} (not TLV: shown as raw data)", Length = tlvData.Length / 2,
+								Value = tlvData, RawValue = tlvData, Dgi = dgi, Section = sectionName, Depth = 0, NotTlv = true
+							}
+						};
+					}
 
 					// Stamp the record header info on this DGI's root nodes.
 					recordIndex++;
@@ -315,6 +338,10 @@ namespace TLV_Parser
 					try { int len = ReadLength(data, ref peek, dgi, tag); standardTlvFits = len >= 0 && peek + len * 2 <= data.Length && !(tag == "9F26" && len != 8); }
 					catch { standardTlvFits = false; }
 				}
+				// In perso data 9F26089F27019F3602 is one 9-byte value with no tags inside
+				// (it is never a cryptogram followed by tags): always the block below.
+				if (tag == "9F26" && string.Compare(data, index, "089F27019F3602", 0, 14, StringComparison.OrdinalIgnoreCase) == 0)
+					standardTlvFits = false;
 				if (tag == "9F26" && !standardTlvFits)
 				{
 					if (index - 4 + 18 > data.Length) break;
@@ -444,11 +471,73 @@ namespace TLV_Parser
 			return len;
 		}
 
+		// ── Cardholder name (5F20): SURNAME/FIRST NAME, exactly one slash ─────
+		private string EnrichCardholderName(string value)
+		{
+			string name = HexToAscii(value);
+			int slashes = name.Count(c => c == '/');
+			string state = slashes == 0 ? "Invalid: slash (/) missing between surname and first name"
+				: slashes > 1 ? $"Invalid: multiple slashes ({slashes}); exactly one separates surname and first name"
+				: "Name format OK";
+			return $"{value}  -->  {name.TrimEnd()} [{state}]";
+		}
+
+		// ── Service code (5F30, and inside track 2): ISO/IEC 7813 ─────────────
+		// Digit 1: interchange and technology; digit 2: authorisation
+		// processing; digit 3: allowed services and PIN requirement.
+		private string EnrichServiceCode(string value)
+		{
+			string svc = value.Length >= 3 ? value.Substring(value.Length - 3) : value;   // n3 in 2 bytes: 0226 → 226
+			if (svc.Length != 3 || !svc.All(char.IsDigit)) return $"{value}  -->  [Invalid Service Code]";
+			return $"{value}  -->  {svc}: {ServiceCodeText(svc)}";
+		}
+
+		public static string ServiceCodeText(string svc)
+		{
+			if (svc.Length != 3 || !svc.All(char.IsDigit)) return "invalid service code";
+			string d1 = svc[0] switch
+			{
+				'1' => "international interchange",
+				'2' => "international interchange, use the chip where possible",
+				'5' => "national interchange only",
+				'6' => "national interchange only, use the chip where possible",
+				'7' => "no interchange except by bilateral agreement (private)",
+				'9' => "test card",
+				_ => $"digit 1 '{svc[0]}' reserved"
+			};
+			string d2 = svc[1] switch
+			{
+				'0' => "normal authorisation",
+				'2' => "authorise online with the issuer",
+				'4' => "authorise online with the issuer, except under bilateral agreement",
+				_ => $"digit 2 '{svc[1]}' reserved"
+			};
+			string d3 = svc[2] switch
+			{
+				'0' => "no restrictions, PIN required",
+				'1' => "no restrictions",
+				'2' => "goods and services only (no cash)",
+				'3' => "ATM only, PIN required",
+				'4' => "cash only",
+				'5' => "goods and services only (no cash), PIN required",
+				'6' => "no restrictions, PIN if a PIN pad is present",
+				'7' => "goods and services only (no cash), PIN if a PIN pad is present",
+				_ => $"digit 3 '{svc[2]}' reserved"
+			};
+			return $"{d1}; {d2}; {d3}";
+		}
+
 		// ── PRIVATE: ENRICH VALUE ─────────────────────────────────────────
 		private string EnrichValue(string tag, string value)
 		{
 			string tagUp = tag.Trim().ToUpper();
 			TagKind kind = ResolveKind(tagUp);
+
+			if (tagUp == "5F20")
+				return EnrichCardholderName(value);
+
+			if (tagUp == "5F30")
+				return EnrichServiceCode(value);
 
 			if (kind == TagKind.Ascii)
 				return $"{value}  -->  {HexToAscii(value)}";
@@ -505,7 +594,7 @@ namespace TLV_Parser
 			if (kind == TagKind.Pan)
 			{
 				string pan = StripFPadding(value);
-				string state = LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
+				string state = PanState(pan);
 				string formatted = FormatPan(pan);
 				return $"{value}  -->  {formatted} [{state}]";
 			}
@@ -545,14 +634,14 @@ namespace TLV_Parser
 			sb.Append($"PAN: {FormatPan(pan)}");
 			sb.Append(", Separator: D");
 			sb.Append($", Expiry: {mm}/{yy} (MM/YY)");
-			sb.Append($", Service Code: {svc}");
+			sb.Append($", Service Code: {svc} ({ServiceCodeText(svc)})");
 			sb.Append($", Discretionary Data: {(disc.Length > 0 ? disc : "none")}");
 			if (padding.Length > 0) sb.Append($", Padding: {padding}");
 
 			int month = int.Parse(mm);
-			string state = month < 1 || month > 12
-				? "Invalid Expiry"
-				: LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
+			string state = pan.All(c => c == '0') ? PanState(pan)   // all zeros: say so before the zero month
+				: month < 1 || month > 12 ? "Invalid Expiry"
+				: PanState(pan);
 
 			return $"{value}  -->  {sb} [{state}]";
 		}
@@ -992,26 +1081,20 @@ namespace TLV_Parser
 			rtb.Clear();
 			rtb.SuspendLayout();
 
-			// Colour palette
-			Color colSection = Color.FromArgb(58, 120, 210);   // blue    — section header
-			Color colDgi = Color.FromArgb(255, 148, 0, 211);  // grey    — labels
-			Color colTag = Color.FromArgb(180, 80, 0);     // amber   — tag hex
-			Color colTagName = Color.FromArgb(255, 0, 100, 0);    // green   — tag name
-			Color colLength = Color.FromArgb(100, 80, 180);   // purple  — length
-			Color colValue = Color.FromArgb(255, 255, 69, 0);     // dark    — hex value
-			Color colDecoded = Color.FromArgb(160, 30, 30);    // red     — --> decoded
-			Color colDefault = Color.FromArgb(30, 35, 45);
-			Color columnDgi = Color.FromArgb(211, 84, 0);     // deep orange — hex value
-			Color colSuccess = Color.FromArgb(0, 130, 0);     // green   — passed validation
-			Color colFailure = Color.FromArgb(200, 0, 0);     // red     — failed validation
-			//Color colSection = Color.FromArgb(70, 130, 180);   // steel blue
-			//Color colDgi = Color.FromArgb(149, 165, 166);  // soft grey
-			//Color colTag = Color.FromArgb(243, 156, 18);   // amber
-			//Color colTagName = Color.FromArgb(46, 204, 113);   // emerald green
-			//Color colLength = Color.FromArgb(155, 89, 182);   // amethyst
-			//Color colValue = Color.FromArgb(230, 126, 34);   // carrot orange
-			//Color colDecoded = Color.FromArgb(231, 76, 60);    // alizarin red
-			//Color colDefault = Color.FromArgb(33, 37, 43);     // dark background
+			// Syntax palette. Two sets: the dark one is lightened and desaturated
+			// so the hex stays legible on the dark surface.
+			bool dark = Theme.IsDark;
+			Color colSection = dark ? Color.FromArgb(109, 166, 240) : Color.FromArgb(58, 120, 210);   // section header
+			Color colDgi     = dark ? Color.FromArgb(197, 143, 226) : Color.FromArgb(148, 0, 211);    // DGI label
+			Color colTag     = dark ? Color.FromArgb(226, 161, 90)  : Color.FromArgb(180, 80, 0);     // tag hex
+			Color colTagName = dark ? Color.FromArgb(122, 197, 138) : Color.FromArgb(0, 100, 0);      // tag name
+			Color colLength  = dark ? Color.FromArgb(160, 148, 226) : Color.FromArgb(100, 80, 180);   // length
+			Color colValue   = dark ? Color.FromArgb(240, 145, 104) : Color.FromArgb(255, 69, 0);     // hex value
+			Color colDecoded = dark ? Color.FromArgb(232, 128, 126) : Color.FromArgb(160, 30, 30);    // --> decoded
+			Color colDefault = Theme.P.Ink;
+			Color columnDgi  = dark ? Color.FromArgb(232, 143, 93)  : Color.FromArgb(211, 84, 0);     // DGI hex
+			Color colSuccess = Theme.Bar(Theme.Status.Pass);
+			Color colFailure = Theme.Bar(Theme.Status.Fail);
 
 			string lastSection = null;
 			int lastRecord = -1;
@@ -1152,6 +1235,19 @@ namespace TLV_Parser
 		// ── PUBLIC: TAG NAME LOOKUP ───────────────────────────────────────
 		// Uses the scheme from the most recent parse (or ForcedSchemeName).
 		public string GetTagName(string tag) => Catalog.ResolveName(tag, Scheme);
+
+		// A PAN of zeros passes the Luhn sum (0 is a multiple of 10) but is no PAN:
+		// it is an unpersonalised value.
+		private string PanState(string pan) =>
+			pan.Length > 0 && pan.All(c => c == '0') ? "Invalid PAN: all zeros (not personalised)"
+			: LuhnCheck(pan) ? "PAN Verified" : "Invalid PAN";
+
+		// For other views (the ALU Viewer): the value text exactly as the Parser
+		// prints it ("hex  -->  decoded [state]"), with the scheme they chose.
+		public string Describe(string tag, string value) => EnrichValue(tag, value);
+		public void UseScheme(SchemeCatalog? scheme) => Scheme = scheme!;
+		public string PanText(string pan) => FormatPan(pan);
+		public bool IsFailureState(string status) => IsValidationFailure(status);
 
 		// ── PRIVATE: DECODING KIND FOR A TAG ──────────────────────────────
 		// Catalogue entry wins. Tags absent from every catalogue fall back to

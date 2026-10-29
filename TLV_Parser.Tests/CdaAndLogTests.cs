@@ -20,6 +20,21 @@ public class CdaAndLogTests
 	private static string NameHex(string s) => HexUtil.Hex(Encoding.ASCII.GetBytes(s));
 	private static string SelectApdu(string nameHex) => "00A40400" + (nameHex.Length / 2).ToString("X2") + nameHex + "00";
 
+	[Fact]
+	public void Missing_9F4F_is_an_observation_not_an_error()
+	{
+		var read = new CardReadResult
+		{
+			Aid = Aid,
+			Interface = "contact",
+			AppFciRaw = T("6F", T("A5", T("BF0C", T("9F4D", "0B02"))))
+		};
+		read.Image = CardImage.Build(new List<EmvTlvParser.TlvData>(), TagCatalog.Current.FindByAid(Aid));
+		var check = PvtChecks.Run(read, null, TagCatalog.Current).Single(c => c.Id == "R 9F4D 9F4F");
+		Assert.Equal(PvtStatus.Warn, check.Status);
+		Assert.Contains("Observation", check.Summary);
+	}
+
 	private static (string Mod, string Priv) Key(int bits)
 	{
 		var (n, d) = IpkRequestBuilder.GenerateKey(bits, 3);
@@ -55,7 +70,7 @@ public class CdaAndLogTests
 		public CdaCard()
 		{
 			(CaMod, CaPriv) = Key(1024); (IpkMod, IpkPriv) = Key(1024); (IccMod, IccPriv) = Key(896);
-			Rec0104 = T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8C", Cdol1) + T("8D", Cdol2) + T("8E", "00000000000000001F00") + T("9F4A", "82");
+			Rec0104 = T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("5F20", NameHex("TEST/CARD")) + T("8C", Cdol1) + T("8D", Cdol2) + T("8E", "00000000000000001F00") + T("9F07", "FF00") + T("9F08", "0002") + T("9F4A", "82");   // AUC and version: Visa requires them on contact
 			Cert90 = EmvCertificates.BuildIssuerCert(CaMod, CaPriv, "47613400", "1230", "00001F", IpkMod, "03", out Rem92);
 			Cert9F46 = EmvCertificates.BuildIccCert(IpkMod, IpkPriv, Pan, "1230", "00001F", IccMod, "03", Rec0104 + Aip, out Rem9F48);
 		}
@@ -126,6 +141,8 @@ public class CdaAndLogTests
 		var card = new CdaCard();
 		return LiveTransaction.Run(card, Opts(card), new LiveTransactionOptions { ImkAc = imk, Arpc = ArpcChoice.Method2 });
 	}
+
+	internal static (ICardTransport Card, ReadOptions Options) CardAndOptions() { var card = new CdaCard(); return (card, Opts(card)); }
 
 	internal static CardReadResult ReadOnlyCard() { var card = new CdaCard(); return EmvCardReader.Read(card, Opts(card)); }
 
@@ -199,6 +216,8 @@ public class CdaAndLogTests
 
 		Assert.False(t.CdaVerified1);
 		Assert.Contains(t.Summary, s => s.StartsWith("CDA FAILED on the first GENERATE AC"));
+		Assert.Contains(t.Read.Trace, line => line.Contains("CDA transaction-data hash MISMATCH"));
+		Assert.Contains(t.Read.Trace, line => line.Contains("SDAD envelope hash matched"));
 		Assert.True(t.ArqcVerified);   // the AC recovered from the SDAD is still the card's cryptogram
 	}
 

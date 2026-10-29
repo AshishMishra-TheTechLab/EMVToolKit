@@ -42,7 +42,7 @@ namespace TLV_Parser
 			if (opt.Keys is { HasImk: true } keys)
 				results.AddRange(TransactionSimulator.Run(img, keys));
 			else
-				results.Add(new CheckResult { Id = "T-00", Name = "Transaction simulation", Group = TransactionSimulator.Group }
+				results.Add(new CheckResult { Id = "T-00", Name = "Simulated transactions", Group = TransactionSimulator.Group }
 					.Set(CheckStatus.NotRun, "Type the IMK-AC to simulate transactions against the prepared data"));
 			return results;
 		}
@@ -155,7 +155,11 @@ namespace TLV_Parser
 					int b1 = Convert.ToInt32(afl.Substring(i, 2), 16), first = Convert.ToInt32(afl.Substring(i + 2, 2), 16);
 					int last = Convert.ToInt32(afl.Substring(i + 4, 2), 16), oda = Convert.ToInt32(afl.Substring(i + 6, 2), 16);
 					int sfi = b1 >> 3;
-					if ((b1 & 7) != 0 || first < 1 || last < first || oda > last - first + 1) { problems.Add($"{label} entry {afl.Substring(i, 8)} malformed"); continue; }
+					if ((b1 & 7) != 0 || sfi is < 1 or > 30 || first < 1 || last < first || oda > last - first + 1)
+					{
+						string why = (b1 & 7) != 0 ? "low 3 bits of byte 1 not zero" : sfi is < 1 or > 30 ? $"SFI {sfi} outside 1-30" : first < 1 ? "first record 0" : last < first ? "last record before the first" : "more signed records than records";
+						problems.Add($"{label} entry {afl.Substring(i, 8)} malformed ({why})"); continue;
+					}
 					for (int n = first; n <= last; n++)
 					{
 						bool ok = img.Records.ContainsKey((sfi, n));
@@ -189,7 +193,12 @@ namespace TLV_Parser
 					string t2Pan = v.Substring(0, sep), rest = v.Substring(sep + 1);
 					r.Evidence.Add($"Track 2 PAN {Mask(t2Pan)}, expiry {(rest.Length >= 4 ? rest.Substring(0, 4) : "?")}, service code {(rest.Length >= 7 ? rest.Substring(4, 3) : "?")}");
 					if (t2Pan != pan) problems.Add("Track 2 PAN differs from 5A");
-					if (rest.Length >= 4 && img.Expiry is { Length: 4 } exp && rest.Substring(0, 4) != exp.Substring(0, 4)) problems.Add("Track 2 expiry (YYMM) differs from 5F24");
+					if (rest.Length >= 4 && img.First("5F24") is { Length: >= 4 } exp)
+					{
+						bool same = rest.Substring(0, 4) == exp.Substring(0, 4);
+						r.Evidence.Add($"Track 2 expiry {rest.Substring(0, 4)} vs 5F24 {exp} (YYMM {exp.Substring(0, 4)}): {(same ? "same" : "DIFFERENT")}");
+						if (!same) problems.Add($"Track 2 expiry {rest.Substring(0, 4)} differs from 5F24 YYMM {exp.Substring(0, 4)}");
+					}
 					if (rest.Length >= 7 && img.First("5F30") is { } sc && rest.Substring(4, 3) != sc.TrimStart('0').PadLeft(3, '0')) problems.Add("Track 2 service code differs from 5F30");
 				}
 			}
@@ -209,7 +218,7 @@ namespace TLV_Parser
 			if (exp == null) problems.Add("Expiry (5F24) invalid");
 			else if (exp < DateTime.Today) problems.Add("Card already expired");
 			if (img.Effective != null && eff == null) problems.Add("Effective date (5F25) invalid");
-			if (exp != null && eff != null && eff > exp) problems.Add("Effective date is after expiry");
+			if (exp != null && eff != null && eff >= exp) problems.Add(eff == exp ? "Effective date is the same as the expiry" : "Effective date is after expiry");
 			return problems.Count > 0 ? r.Set(CheckStatus.Fail, string.Join("; ", problems)) : r.Set(CheckStatus.Pass, "Dates valid");
 		}
 
@@ -244,9 +253,9 @@ namespace TLV_Parser
 			{
 				int code = Convert.ToInt32(v.Substring(i, 2), 16), cond = Convert.ToInt32(v.Substring(i + 2, 2), 16);
 				int method = code & 0x3F;
-				bool knownMethod = method is 0x00 or 0x01 or 0x02 or 0x03 or 0x04 or 0x05 or 0x1E or 0x1F or 0x3F || (method >= 0x20 && method <= 0x3E);
+				bool knownMethod = (code & 0x80) == 0 && (method is 0x00 or 0x01 or 0x02 or 0x03 or 0x04 or 0x05 or 0x1E or 0x1F or 0x3F || (method >= 0x20 && method <= 0x3E));
 				bool knownCond = cond <= 0x09 || cond >= 0x80;
-				r.Evidence.Add($"Rule {v.Substring(i, 4)}: method {method:X2}{(knownMethod ? "" : " (RFU)")}, condition {cond:X2}{(knownCond ? "" : " (RFU)")}");
+				r.Evidence.Add($"Rule {v.Substring(i, 4)}: method {method:X2}{(knownMethod ? "" : (code & 0x80) != 0 ? " (RFU bit 8 set)" : " (RFU)")}, condition {cond:X2}{(knownCond ? "" : " (RFU)")}");
 				if (!knownMethod || !knownCond) problems.Add($"rule {v.Substring(i, 4)} uses a reserved value");
 				if ((cond is 0x06 or 0x07 or 0x08 or 0x09) && Convert.ToInt64(v.Substring(0, 16), 16) == 0) r.Evidence.Add("Amount-based condition with X and Y both zero");
 			}
@@ -443,7 +452,7 @@ namespace TLV_Parser
 			if (k8001 != null && k8001.Length != 96) problems.Add($"DGI 8001 is {k8001.Length / 2} bytes, expected 48");
 			if (k8000 != null && k8000.Length == 96)
 				r.Evidence.Add($"KCVs: AC {EmvCrypto.Kcv(k8000.Substring(0, 32))}, MAC {EmvCrypto.Kcv(k8000.Substring(32, 32))}, ENC {EmvCrypto.Kcv(k8000.Substring(64, 32))}");
-			if (k8000 != null && k8000.Length == 96 && k8000 == HexUtil.Hex(EmvCrypto.OddParity(HexUtil.Bytes(k8000))) == false)
+			if (k8000 != null && k8000.Length == 96 && !k8000.Equals(HexUtil.Hex(EmvCrypto.OddParity(HexUtil.Bytes(k8000))), StringComparison.OrdinalIgnoreCase))
 				r.Evidence.Add("Key bytes do not all have odd parity (fine if the scheme does not require it)");
 			return problems.Count > 0 ? r.Set(CheckStatus.Fail, string.Join("; ", problems)) : r.Set(CheckStatus.Pass, "Key data present; see K-01 for the derivation");
 		}
@@ -573,13 +582,13 @@ namespace TLV_Parser
 			r.Evidence.Add($"UDK-ENC kcv {EmvCrypto.Kcv(cardEnc)} vs derived {EmvCrypto.Kcv(issEnc)} {(encOk ? "OK" : "MISMATCH")}");
 
 			// Reference script: PIN UNBLOCK (84 24 00 00) after an ARQC, session
-			// keys diversified with that ARQC, MAC over ATC || ARQC || command header.
+			// keys diversified with that ARQC, MAC in the order TestKeys.ScriptMacOrder names.
 			string arqc = "1234123412341234";
 			string skMac = EmvCrypto.SessionKeyForScript(issMac, arqc);
 			string header = "84240000" + "08";
-			string mac = EmvCrypto.Mac(skMac, k.Atc + arqc + header);
+			string mac = EmvCrypto.Mac(skMac, EmvCrypto.ScriptMacInput(header, k.Atc, arqc, "", k.ScriptMacOrder));
 			r.Evidence.Add($"Reference: ARQC {arqc}, SK-SMI {skMac}");
-			r.Evidence.Add($"PIN UNBLOCK command: {header}{mac}   (MAC over ATC || ARQC || header)");
+			r.Evidence.Add($"PIN UNBLOCK command: {header}{mac}   (MAC over {EmvCrypto.ScriptMacOrderText(k.ScriptMacOrder)})");
 			if (!macOk || !encOk) return r.Set(CheckStatus.Fail, "Secure messaging keys on the card do not derive from the IMKs given");
 			return r.Set(CheckStatus.Pass, "Script keys match; issuer scripts would MAC correctly");
 		}
@@ -592,7 +601,8 @@ namespace TLV_Parser
 			string? t2 = img.Track2?.ToUpperInvariant();
 			if (t2 == null) return r.Set(CheckStatus.NotRun, "No track 2 (57) in the data");
 			int sep = t2.IndexOf('D');
-			if (sep < 12) return r.Set(CheckStatus.Fail, "Track 2 has no separator");
+			if (sep < 0) return r.Set(CheckStatus.Fail, "Track 2 has no separator (D)");
+			if (sep < 12) return r.Set(CheckStatus.Fail, $"Track 2 PAN is {sep} digits; at least 12 are needed");
 			string pan = t2.Substring(0, sep), rest = t2.Substring(sep + 1);
 			if (rest.Length < 7 + 3) return r.Set(CheckStatus.Fail, "Track 2 discretionary data too short to hold a CVC");
 			string yymm = rest.Substring(0, 4), sc = rest.Substring(4, 3), disc = rest.Substring(7).TrimEnd('F');
@@ -604,12 +614,12 @@ namespace TLV_Parser
 			r.Evidence.Add($"CVV1 (service code {sc}) computed {cvv1}");
 
 			// The CVC sits where the issuer's profile puts it in the discretionary
-			// data: at the offset given (1-based), or, when none is given, wherever
+			// data: at the offset given (0-based: 0 = first digit), or, when none is given, wherever
 			// a 3-digit field matches, which is then reported.
 			if (k.CvcOffset is { } off)
 			{
-				if (off < 1 || off + 2 > disc.Length) return r.Set(CheckStatus.Fail, $"CVC offset {off} is outside the {disc.Length}-digit discretionary data");
-				string onCard = disc.Substring(off - 1, 3);
+				if (off < 0 || off + 3 > disc.Length) return r.Set(CheckStatus.Fail, $"CVC offset {off} is outside the {disc.Length}-digit discretionary data");
+				string onCard = disc.Substring(off, 3);
 				r.Evidence.Add($"CVC field at offset {off}: {onCard}");
 				if (onCard == icvv) return r.Set(CheckStatus.Pass, $"Track 2 carries the iCVV at offset {off}, as a chip should");
 				if (onCard == cvv1) return r.Set(CheckStatus.Warn, $"Track 2 carries the magnetic-stripe CVV1 at offset {off}, not the iCVV");
@@ -618,12 +628,12 @@ namespace TLV_Parser
 			for (int i = 0; i + 3 <= disc.Length; i++)
 			{
 				string field = disc.Substring(i, 3);
-				if (field == icvv) { r.Evidence.Add($"iCVV found at offset {i + 1}"); return r.Set(CheckStatus.Pass, $"Track 2 carries the iCVV at offset {i + 1} (no offset given; found by search)"); }
+				if (field == icvv) { r.Evidence.Add($"iCVV found at offset {i}"); return r.Set(CheckStatus.Pass, $"Track 2 carries the iCVV at offset {i} (no offset given; found by search)"); }
 			}
 			for (int i = 0; i + 3 <= disc.Length; i++)
 			{
 				string field = disc.Substring(i, 3);
-				if (field == cvv1) { r.Evidence.Add($"CVV1 found at offset {i + 1}"); return r.Set(CheckStatus.Warn, $"Track 2 carries the magnetic-stripe CVV1 at offset {i + 1}, not the iCVV"); }
+				if (field == cvv1) { r.Evidence.Add($"CVV1 found at offset {i}"); return r.Set(CheckStatus.Warn, $"Track 2 carries the magnetic-stripe CVV1 at offset {i}, not the iCVV"); }
 			}
 			return r.Set(CheckStatus.Fail, "No 3-digit field of the discretionary data matches the iCVV or CVV1 under this CVK");
 		}

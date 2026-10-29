@@ -349,6 +349,59 @@ public class CertificationTests
 		Assert.Equal(CheckStatus.Fail, s07.Status);
 	}
 
+	// ── fixes from the review of every certification check (2026-10-22) ──
+	[Fact]
+	public void Track2_expiry_that_differs_from_5F24_fails()
+	{
+		var f = Fx.Value;
+		var ok = Get(Run(Perso(f), null, out _), "S-06");
+		Assert.Contains(ok.Evidence, e => e.Contains("Track 2 expiry 3012 vs 5F24 301231 (YYMM 3012): same"));
+		string other = f.Rec0101.Replace(Pan + "D3012201", Pan + "D3112201");   // track 2 says 2031-12, 5F24 says 2030-12
+		var s06 = Get(Run(Perso(f, rec0101: other), null, out _), "S-06");
+		Assert.Equal(CheckStatus.Fail, s06.Status);
+		Assert.Contains("Track 2 expiry 3112 differs from 5F24 YYMM 3012", s06.Summary);
+	}
+
+	[Fact]
+	public void An_AFL_entry_with_SFI_0_or_31_is_malformed()
+	{
+		var f = Fx.Value;
+		var s05 = Get(Run(Perso(f, afl: "0801010100010100"), f.CaKey, out _), "S-05");   // second entry: SFI 0
+		Assert.Equal(CheckStatus.Fail, s05.Status);
+		Assert.Contains("SFI 0 outside 1-30", s05.Summary);
+		Assert.Contains("SFI 31 outside 1-30", Get(Run(Perso(f, afl: "08010101F8010100"), f.CaKey, out _), "S-05").Summary);
+	}
+
+	[Fact]
+	public void An_effective_date_equal_to_the_expiry_fails()
+	{
+		var f = Fx.Value;
+		string same = f.Rec0101.Replace(T("5F25", "260101"), T("5F25", "301231"));
+		var s07 = Get(Run(Perso(f, rec0101: same), null, out _), "S-07");
+		Assert.Equal(CheckStatus.Fail, s07.Status);
+		Assert.Contains("Effective date is the same as the expiry", s07.Summary);
+	}
+
+	[Fact]
+	public void A_CVM_rule_with_the_RFU_bit_8_set_fails()
+	{
+		var f = Fx.Value;
+		string bad = f.Rec0101.Replace(T("8E", "000000000000000041031F03"), T("8E", "0000000000000000C1031F03"));
+		var s09 = Get(Run(Perso(f, rec0101: bad), null, out _), "S-09");
+		Assert.Equal(CheckStatus.Fail, s09.Status);
+		Assert.Contains(s09.Evidence, e => e.Contains("RFU bit 8 set"));
+	}
+
+	[Fact]
+	public void Key_parity_is_compared_without_regard_to_letter_case()
+	{
+		var f = Fx.Value;
+		string lower = Perso(f).Replace("800030" + string.Concat(Enumerable.Repeat("0123456789ABCDEF", 6)), "800030" + string.Concat(Enumerable.Repeat("0123456789abcdef", 6)));
+		var upper = Get(Run(Perso(f), null, out _), "S-12");
+		var low = Get(Run(lower, null, out _), "S-12");
+		Assert.Equal(upper.Evidence.Any(e => e.Contains("odd parity")), low.Evidence.Any(e => e.Contains("odd parity")));
+	}
+
 	// ── the tab itself ───────────────────────────────────────────────────
 	[Fact]
 	public void Certification_tab_runs_the_checks_and_shows_the_card_image()
