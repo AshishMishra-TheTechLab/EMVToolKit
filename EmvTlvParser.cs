@@ -598,7 +598,6 @@ namespace TLV_Parser
 				string formatted = FormatPan(pan);
 				return $"{value}  -->  {formatted} [{state}]";
 			}
-
 			return value;
 		}
 
