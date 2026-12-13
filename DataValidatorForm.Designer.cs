@@ -28,6 +28,7 @@ namespace TLV_Parser
 		private TextBox txtImkKey;
 		private TextBox txt8000Data;
 		private Button  btnValidate;
+		private Button  btnGenerate;
 		private Button  btnClear;
 		private RichTextBox txtResult;
 		private Label lblPan, lblPanSeq, lblImkKey, lbl8000Data;
@@ -78,7 +79,7 @@ namespace TLV_Parser
 			var stack = UiKit.FormStack(card);
 
 			UiKit.AddHeader(stack, "DATA VALIDATION",
-				"Check that DGI 8000 key data was derived from the expected IMK.");
+				"Check that DGI 8000 key data was derived from the expected IMK, or generate it.");
 
 			txtPan      = UiKit.Field("16 digits", maxLength: 16);
 			txtPanSeq   = UiKit.Field("e.g. 01",   maxLength: 2);
@@ -92,6 +93,7 @@ namespace TLV_Parser
 			lblPanSeq   = UiKit.FieldLabel("PAN sequence");
 			lblImkKey   = UiKit.FieldLabel("IMK key");
 			lbl8000Data = UiKit.FieldLabel("DGI 8000 data");
+			KeyFieldCheck.Attach(txtImkKey, lblImkKey);
 
 			UiKit.AddRow(stack, UiKit.TwoColumns(
 				UiKit.FieldBlock(lblPan, UiKit.InputShell(txtPan), "Test PANs only."),
@@ -100,13 +102,14 @@ namespace TLV_Parser
 			UiKit.AddRow(stack, UiKit.FieldBlock(lblImkKey, UiKit.InputShell(txtImkKey),
 				"Double or triple length issuer master key, in hex."));
 			UiKit.AddRow(stack, UiKit.FieldBlock(lbl8000Data, UiKit.InputShell(txt8000Data, height: 84),
-				"The UDK derivation output from DGI 8000."));
+				"The UDK derivation output from DGI 8000. Not needed to generate."));
 
 			UiKit.AddRow(stack, UiKit.Divider());
 
 			btnValidate = UiKit.PrimaryButton("Validate Data", 160, Glyph.Check, "Validate the entered data");
+			btnGenerate = UiKit.GhostButton("Generate 8000", 150, Glyph.Create, "Generate DGI 8000 data from PAN, PAN sequence and IMK");
 			btnClear    = UiKit.GhostButton("Clear", 96, Glyph.Clear, "Clear the validation form", accent: UiKit.Danger);
-			UiKit.AddRow(stack, UiKit.ButtonRow(btnValidate, btnClear));
+			UiKit.AddRow(stack, UiKit.ButtonRow(btnValidate, btnGenerate, btnClear));
 
 			return card;
 		}
@@ -131,7 +134,7 @@ namespace TLV_Parser
 			};
 			// No ForeColor: on a RichTextBox it recolours every character. Validation only reads
 			// the fields, so re-running it redraws the result in the new palette.
-			UiKit.Themed(txtResult, c => { c.BackColor = Theme.P.SurfaceSunken; if (c.Text.Length > 0) BtnValidate_Click(this, EventArgs.Empty); });
+			UiKit.Themed(txtResult, c => { c.BackColor = Theme.P.SurfaceSunken; if (c.Text.Length > 0) RerunLast(); });
 			body.Controls.Add(UiKit.Sunken(txtResult));
 			return card;
 		}

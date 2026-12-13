@@ -16,6 +16,9 @@ namespace TLV_Parser
 		public Func<IReadOnlyList<CardApplication>, string?>? SelectApplication;   // null result cancels selection
 		public bool GetData = true;              // GET DATA for ATC, last online ATC, PIN try counter, log format
 		public bool ReadLog = true;              // follow 9F4D: GET DATA 9F4F and the log records
+		// Online PIN rule applies: the terminal asks the cardholder (the card result so far is given,
+		// so the host side can check the PIN); null or "" = PIN entry bypassed.
+		public Func<CardReadResult, string?>? AskOnlinePin;
 		public Func<bool, string?, string?>? AskPin;   // (enciphered, PIN try counter) → the PIN, or null to go on without one; asked when an offline PIN rule applies and none was typed
 		public Action<string>? PinAccepted;      // called with a prompted PIN only after the card answered 9000 to VERIFY
 		public bool FullRead;                    // Read Card: also every record of SFI 1-20 outside the AFL and every GET DATA object the scheme defines, for the full XEMV image
@@ -24,6 +27,9 @@ namespace TLV_Parser
 		public Action<string>? OnSection;        // progress: called with each section title as the read proceeds
 		public Action<string>? OnTrace;          // progress: called with every trace line (commands, responses, working) as it is written
 		// Terminal risk parameters and action codes (EMV Book 3 §10.6, §10.7).
+		// Contactless reader CVM required limit (n12): at or below it no CVM is
+		// performed on a contactless transaction; null = not applied.
+		public string? ContactlessCvmLimit;
 		public string FloorLimit = "000000000000";   // zero: every amount goes online, as most test terminals are set
 		public string TacDenial = "0010000000", TacOnline = "DC4004F800", TacDefault = "DC4000A800";
 	}
@@ -101,6 +107,11 @@ namespace TLV_Parser
 			return s;
 		}
 		public string Aip = "", Afl = "";
+		// The AIP for this read: what the card returned to GET PROCESSING OPTIONS.
+		// A personalisation image carries both interfaces (A005 contact, B005
+		// contactless), so it only fills in when the card gave none.
+		public string AipFor(CardImage? img) => Aip.Length == 4 ? Aip
+			: (Interface == "contactless" ? img?.ContactlessAip ?? img?.Aip : img?.Aip) ?? "";
 		public string GpoResponse = "";          // 82 + 94 (+ the rest of a 77 template)
 		public string Un = "";                   // 9F37 used in the PDOL (and the CDOLs of a transaction)
 		public readonly List<string> Aids = new();
@@ -158,6 +169,13 @@ namespace TLV_Parser
 				var (resp, sw) = Select(card, r, Encoding.ASCII.GetBytes(name), $"SELECT {name}");
 				if (sw != "9000") continue;
 				if (name == PpseName) r.PpseFciRaw = resp; else r.PseFciRaw = resp;
+				// Contactless was chosen, but only the contact directory (PSE) answered
+				// and the ATR is a contact card's own: the card is being read through
+				// the contact interface (in the slot, or the reader's contact side).
+				// Validating that as contactless would check the contact AIP, AFL and
+				// records against the contactless rules.
+				if (opt.Interface == ReadInterface.Contactless && name == PseName && AtrHint(card.Atr) == "contact")
+					throw new CardReadException($"Contactless was chosen, but the card did not answer PPSE (2PAY.SYS.DDF01) and answered PSE with a contact ATR ({card.Atr}): it is being read through the contact interface, so contactless was not tested. Take the card out of the slot and tap it on the contactless antenna, or pick the reader's contactless (CL / PICC) slot.", r);
 				r.Interface = InterfaceOf(opt.Interface, card.Name, card.Atr, name == PpseName);
 				if (name == PpseName) ListPpse(resp, r);
 				else ListPse(card, resp, r);
@@ -929,7 +947,26 @@ namespace TLV_Parser
 	public sealed class CardReadException : Exception
 	{
 		public CardReadResult Partial { get; }
-		public CardReadException(string message, CardReadResult partial) : base(message) { Partial = partial; }
+		public CardReadException(string message, CardReadResult partial) : base(message)
+		{
+			Partial = partial;
+			// A read the card stopped is a failed read: the stages so far and the
+			// step that stopped it, failed, so no report of it can read PASS.
+			if (partial.Stages.Any(st => st.Status == StageStatus.Fail)) return;
+			bool Has(string n) => partial.Stages.Any(st => st.Name == n);
+			if (partial.Atr.Length > 0 && !Has("Reset and ATR")) partial.Stage("Reset and ATR", StageStatus.Info, $"ATR {partial.Atr}", "RESET");
+			if (partial.Aid.Length > 0 && !Has("Application selection"))
+				partial.Stage("Application selection", StageStatus.Pass, $"{partial.Interface}: {partial.Aid}{(partial.Label.Length > 0 ? " (" + partial.Label + ")" : "")}", "APPLICATION SELECTION");
+			string m = message.ToUpperInvariant();
+			var (name, section) = m.Contains("GET PROCESSING OPTIONS") ? ("GPO and records", "GET PROCESSING OPTIONS")
+				: m.Contains("READ RECORD") ? ("GPO and records", "READ RECORDS")
+				: m.Contains("SECOND GENERATE AC") ? ("Second GENERATE AC", (string?)null)
+				: m.Contains("GENERATE AC") ? ("First GENERATE AC", null)
+				: m.Contains("SELECT") ? ("Application selection", "APPLICATION SELECTION")
+				: ("Card read", null);
+			partial.Stages.RemoveAll(st => st.Name == name);
+			partial.Stage(name, StageStatus.Fail, "Read stopped: " + message, section);
+		}
 	}
 
 	// Minimal BER-TLV walker for the reader (the full parser is for DGI data).
