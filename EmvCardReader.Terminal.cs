@@ -204,6 +204,13 @@ namespace TLV_Parser
 			var img = r.Image!;
 			r.Section("CARDHOLDER VERIFICATION");
 			var o = new CvmOutcome();
+			bool contactless = opt.Interface == ReadInterface.Contactless;   // only a pass known to be contactless
+			if (contactless && opt.ContactlessCvmLimit is { Length: > 0 } lim && long.TryParse(lim, out long cvmLimit) && long.TryParse(opt.Amount, out long amt0) && amt0 <= cvmLimit)
+			{
+				r.Trace.Add($"  Contactless: amount {amt0} is within the reader CVM required limit {cvmLimit}: no CVM performed");
+				o.Results = "3F0000"; o.Summary = $"Contactless: amount within the reader CVM required limit ({cvmLimit}), no CVM"; o.Status = StageStatus.Pass;
+				return o;
+			}
 			string? list = img.First("8E");
 			bool aipCvm = r.Aip.Length == 4 && (Convert.ToInt32(r.Aip.Substring(0, 2), 16) & 0x10) != 0;
 			if (!aipCvm || list == null || list.Length < 20)
@@ -231,7 +238,8 @@ namespace TLV_Parser
 				};
 				string rule = $"rule {list.Substring(i, 4)} ({CvmName(method)}, {CvmCondition(cond)})";
 				if (!condOk) { r.Trace.Add($"  {rule}: condition not met, next rule"); continue; }
-				bool supported = method is 0x00 or 0x01 or 0x02 or 0x03 or 0x04 or 0x05 or 0x1E or 0x1F;
+				// A contactless reader has no contact PIN path to the card: offline PIN is not supported there.
+				bool supported = contactless ? method is 0x00 or 0x02 or 0x1E or 0x1F : method is 0x00 or 0x01 or 0x02 or 0x03 or 0x04 or 0x05 or 0x1E or 0x1F;
 				if (!supported)
 				{
 					r.Trace.Add($"  {rule}: method not recognised by this terminal" + (next ? ", next rule" : ", CVM fails"));
@@ -247,6 +255,23 @@ namespace TLV_Parser
 					case 0x1E:
 						o.Results = $"{code:X2}{cond:X2}00"; o.Summary = "Signature (paper): result unknown until the receipt is signed"; o.Status = StageStatus.Info; return o;
 					case 0x02:
+						if (opt.AskOnlinePin != null)
+						{
+							r.Trace.Add("  Online PIN required: asking the cardholder on the PIN pad");
+							string? online = opt.AskOnlinePin(r);
+							if (string.IsNullOrEmpty(online))
+							{
+								// EMV Book 3, 10.5: PIN pad present but the PIN was not entered.
+								SetTvr(r, 3, Tvr3PinNotEntered);
+								r.Trace.Add("  Online PIN entry bypassed" + (next ? ", next rule" : ", CVM fails"));
+								if (next) continue;
+								SetTvr(r, 3, Tvr3CvmNotSuccessful);
+								o.Results = $"{code:X2}{cond:X2}01"; o.Summary = "Online PIN required, entry bypassed → not successful"; o.Status = StageStatus.Warn; return o;
+							}
+							r.Trace.Add("  Online PIN entered (enciphered for the issuer; not shown)");
+							SetTvr(r, 3, Tvr3OnlinePin);
+							o.Results = $"{code:X2}{cond:X2}00"; o.Summary = "Online PIN entered: sent enciphered to the issuer in the authorisation"; o.Status = StageStatus.Info; return o;
+						}
 						SetTvr(r, 3, Tvr3OnlinePin);
 						o.Results = $"{code:X2}{cond:X2}00"; o.Summary = "Online PIN: would be sent to the issuer in the authorisation"; o.Status = StageStatus.Info; return o;
 					case 0x00:

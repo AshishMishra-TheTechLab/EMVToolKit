@@ -139,6 +139,7 @@ namespace TLV_Parser
 			lblImkAc = UiKit.FieldLabel("IMK-AC");
 			lblImkSmi = UiKit.FieldLabel("IMK-SMI");
 			lblImkSmc = UiKit.FieldLabel("IMK-SMC");
+			KeyFieldCheck.Attach(txtImkAc, lblImkAc); KeyFieldCheck.Attach(txtImkSmi, lblImkSmi); KeyFieldCheck.Attach(txtImkSmc, lblImkSmc);
 			UiKit.AddRow(stack, UiKit.ThreeColumns(
 				UiKit.FieldBlock(lblImkAc, UiKit.InputShell(txtImkAc), null),
 				UiKit.FieldBlock(lblImkSmi, UiKit.InputShell(txtImkSmi), null),

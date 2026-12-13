@@ -14,11 +14,16 @@ namespace TLV_Parser
 		public ScriptChoice Script = ScriptChoice.None;
 		public string Arc = "00";                // issuer response for ARPC method 1 (ASCII, EMV / Visa)
 		public string MChipResponseCode = "0010";   // ARPC response code for M/Chip cards (binary; 0010 = approved)
+		public Func<LiveTransactionResult, string?>? Authorise;   // the issuer's decision on a verified ARQC: the response code for the ARPC (null: approve)
 		public string Csu = "08800000";          // "issuer approves" for ARPC method 2 (as MI Tool sends it)
 		public int MacBytes = 8;
 		public bool Cda = true;                  // request CDA when the AIP allows it and the ICC key was recovered
 		public string OfflinePin = "";           // typed for offline PIN CVM rules; empty = asked during the run (AskPin), else "PIN not entered"
-		public bool AskPin = true;               // ask for the PIN when an offline PIN rule applies and none was typed (false: the operator chose no PIN)
+		public bool AskPin = true;
+		public Action<string, LiveTransactionOptions>? KeysFor;
+		// No IMK-AC for the card: run as a terminal whose host is unreachable
+		// (no cryptogram validation; an ARQC is completed "unable to go online").
+		public bool HostOfflineWithoutKeys;   // (PAN, these options): fills the issuer keys once the card is read, as a terminal's host would by BIN               // ask for the PIN when an offline PIN rule applies and none was typed (false: the operator chose no PIN)
 		public EmvCrypto.ScriptMacOrder ScriptMacOrder = EmvCrypto.ScriptMacOrder.Emv;   // issuer script MAC input order
 		public OdaChoice Oda = OdaChoice.Auto;   // which offline data authentication to run; Auto = whatever the AIP offers
 		public int? PreviousAtc;                 // ATC of the previous transaction on this card, to check it advanced
@@ -52,8 +57,11 @@ namespace TLV_Parser
 		public string Method = "";               // cryptogram method + MAC input that verified
 		public string Cid1 = "", Cid2 = "", Atc = "", Arqc = "", Iad1 = "", Tc = "", Iad2 = "";
 		public bool CdaRequested, CdaVerified1, CdaVerified2;
-		public bool ArqcVerified, IssuerAuthSent, TcVerified, ScriptSent, ScriptAccepted;
+		public bool ArqcVerified, IssuerAuthSent, TcVerified, ScriptSent, ScriptAccepted, NoIssuerKeys;
 		public bool Completed;                   // the flow ran to its natural end
+		public string Tvr1 = "", CvmResults = ""; // 95 and 9F34 as sent with the first GENERATE AC (for DE 55)
+		public string IssuerAuthData = "";       // tag 91 the host returned (ARPC || ARC / CSU)
+		public string Script = "", ScriptTag = ""; // issuer script command and its template (71 / 72)
 		public bool OdaOnly;                     // an offline-data-authentication run: certificates, DDA, CDA, nothing else
 	}
 
@@ -81,8 +89,11 @@ namespace TLV_Parser
 			var img = r.Image ?? throw new CardReadException("The card data could not be built into an image; no transaction.", r);
 			string pan = img.PanDigits ?? throw new CardReadException("No PAN (5A) in the records; the issuer keys cannot be derived.", r);
 			string psn = img.Psn ?? "00";
-			if (keys.ImkAc.Length is not (32 or 48)) throw new CardReadException("IMK-AC must be 32 or 48 hex characters.", r);
-			string aip = img.Aip ?? r.Aip;
+			keys.KeysFor?.Invoke(pan, keys);
+			bool noKeys = keys.ImkAc.Length == 0 && keys.HostOfflineWithoutKeys;
+			result.NoIssuerKeys = noKeys;
+			if (!noKeys && keys.ImkAc.Length is not (32 or 48)) throw new CardReadException("IMK-AC must be 32 or 48 hex characters.", r);
+			string aip = r.AipFor(img);
 
 			// EMV-mode contactless: the GPO already carried the cryptogram, so the
 			// transaction is complete as far as the card is concerned (no CDOL needed).
@@ -114,6 +125,7 @@ namespace TLV_Parser
 			string requested = keys.FirstAc switch { FirstAcChoice.Arqc or FirstAcChoice.ArqcUnableToGoOnline => "ARQC", FirstAcChoice.Tc => "TC", FirstAcChoice.Aac => "AAC", _ => decision };
 			var terminalData = new Dictionary<string, string> { ["95"] = r.Tvr, ["9F34"] = cvm.Results };
 			foreach (var (k, v) in readOpt.Terminal) if (k is "95" or "9F34") terminalData[k] = v;   // typed terminal data still wins
+			result.Tvr1 = terminalData["95"]; result.CvmResults = terminalData["9F34"];
 
 			// ── First GENERATE AC ────────────────────────────────────────
 			r.Section(cda ? "FIRST GENERATE AC — CDA" : "FIRST GENERATE AC");
@@ -171,11 +183,13 @@ namespace TLV_Parser
 			}
 			r.Trace.Add(atcNote);
 			r.Stage("First GENERATE AC" + (cda ? " with CDA" : ""),
-				ac1.Sdad.Length > 0 && !result.CdaVerified1 ? StageStatus.Fail : !atcOk ? StageStatus.Fail : got == "AAC" ? StageStatus.Warn : StageStatus.Pass,
+				ac1.Sdad.Length > 0 && !result.CdaVerified1 ? StageStatus.Fail : !atcOk ? StageStatus.Fail : got == "AAC" && requested != "AAC" ? StageStatus.Fail : StageStatus.Pass,   // an offline decline fails the card
 				$"Requested {requested}, card returned {got} (CID {ac1.Cid}), ATC {ac1.Atc}, AC {ac1.Ac}" +
 				(ac1.Sdad.Length > 0 ? (result.CdaVerified1 ? "; CDA passed" : "; CDA FAILED") : "; no CDA") +
 				(!atcOk ? "; ATC problem: " + atcNote : "") +
 				(got != requested ? "; " + cardAction : ""), stage1);
+
+			if (noKeys) return UnableToGoOnline(card, r, result, readOpt, img, ac1, cdol2, data1, terminalData, cda);
 
 			// ── Application cryptogram validation ────────────────────────
 			r.Section("APPLICATION CRYPTOGRAM VALIDATION");
@@ -224,6 +238,10 @@ namespace TLV_Parser
 				r.Stage("Second GENERATE AC", StageStatus.NotRun, "Not applicable: the card declined offline");
 				return result;
 			}
+
+			// ── The issuer's authorisation: its response code goes into the ARPC ─
+			if (keys.Authorise?.Invoke(result) is { Length: 2 } issuerRc) keys.Arc = issuerRc;
+			bool hostDeclined = keys.Arc is not ("00" or "10" or "11");
 
 			if (!keys.SecondGenerateAc)
 			{
@@ -281,16 +299,19 @@ namespace TLV_Parser
 			// ("00" → 3030); M/Chip uses a 2-byte binary ARPC response code
 			// (0010 = approved), and the card sees the same bytes it was MACed with.
 			bool mchip = m == EmvCrypto.AcMethod.MChip;
-			string rcHex = mchip ? keys.MChipResponseCode : HexUtil.Hex(Encoding.ASCII.GetBytes(keys.Arc));
+			string rcHex = mchip ? (hostDeclined ? "0000" : keys.MChipResponseCode) : HexUtil.Hex(Encoding.ASCII.GetBytes(keys.Arc));
+			// CSU byte 2 bit 8 "issuer approves": cleared when the issuer declines.
+			string csu = hostDeclined && keys.Csu.Length == 8 ? keys.Csu.Substring(0, 2) + (Convert.ToInt32(keys.Csu.Substring(2, 2), 16) & 0x7F).ToString("X2") + keys.Csu.Substring(4) : keys.Csu;
 			string authData = method2
-				? EmvCrypto.ArpcMethod2(sk, ac1.Ac, keys.Csu) + keys.Csu
+				? EmvCrypto.ArpcMethod2(sk, ac1.Ac, csu) + csu
 				: mchip ? MChipArpc(mkAc, sk, ac1.Ac, rcHex) + rcHex
 				: EmvCrypto.ArpcMethod1Hex(sk, ac1.Ac, rcHex) + rcHex;
 			r.Trace.Add(method2
-				? $"ARPC method 2: MAC(SK-AC)[ARQC {ac1.Ac} || CSU {keys.Csu}] (4 bytes) || CSU = {authData}"
+				? $"ARPC method 2: MAC(SK-AC)[ARQC {ac1.Ac} || CSU {csu}] (4 bytes) || CSU = {authData}"
 				: mchip ? $"ARPC (M/Chip): 3DES(MK-AC {mkAc})[ARQC xor ARPC response code {rcHex}] || {rcHex} = {authData}"
 				: $"ARPC method 1: 3DES(SK-AC {sk})[ARQC xor ARC {rcHex}] || {rcHex} = {authData}");
-			result.Summary.Add($"ARPC method {(method2 ? "2 (CSU " + keys.Csu + ")" : "1 (" + (mchip ? "ARPC response code " + rcHex : "ARC " + keys.Arc) + ")")}: issuer authentication data {authData}");
+			result.IssuerAuthData = authData;
+			result.Summary.Add($"ARPC method {(method2 ? "2 (CSU " + csu + ")" : "1 (" + (mchip ? "ARPC response code " + rcHex : "ARC " + keys.Arc) + ")")}: issuer authentication data {authData}");
 
 			bool aipExtAuth = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x04) != 0;
 			if (aipExtAuth)
@@ -321,8 +342,10 @@ namespace TLV_Parser
 			// ── Second GENERATE AC ───────────────────────────────────────
 			r.Section(cda ? "SECOND GENERATE AC — CDA" : "SECOND GENERATE AC");
 			string data2 = EmvCardReader.FillDol(cdol2, readOpt, r.Un, r, overrides);
-			int p2 = 0x40 | (cda ? 0x10 : 0);
-			var (resp2, sw2) = EmvCardReader.Send(card, r, $"GENERATE AC (TC{(cda ? " + CDA" : "")})", $"80AE{p2:X2}00" + (data2.Length / 2).ToString("X2") + data2 + "00");
+			// The issuer declined: the terminal asks for an AAC (no CDA on an AAC).
+			int p2 = hostDeclined ? 0x00 : 0x40 | (cda ? 0x10 : 0);
+			if (hostDeclined) r.Trace.Add($"The issuer declined (response code {keys.Arc}): the terminal requests an AAC.");
+			var (resp2, sw2) = EmvCardReader.Send(card, r, hostDeclined ? "GENERATE AC (AAC, issuer declined)" : $"GENERATE AC (TC{(cda ? " + CDA" : "")})", $"80AE{p2:X2}00" + (data2.Length / 2).ToString("X2") + data2 + "00");
 			string stage2 = cda ? "SECOND GENERATE AC — CDA" : "SECOND GENERATE AC";
 			if (sw2 != "9000")
 			{
@@ -348,6 +371,15 @@ namespace TLV_Parser
 			var match2 = Verify(m, mkAc, ac2, r.Un, new DolInput(cdol2, data2), dol1, aip, r, match.Value.Tail);
 			result.TcVerified = match2 != null;
 			result.Summary.Add(match2 != null ? $"{CidName(ac2.Cid)} verified by the host." : $"{CidName(ac2.Cid)} NOT verified by the host.");
+			if (hostDeclined)
+			{
+				bool aacOk = ac2.Cid.StartsWith("0") && result.TcVerified;
+				result.Summary.Add($"Issuer declined with {keys.Arc}: the card returned {CidName(ac2.Cid)} as asked.");
+				r.Stage("Second GENERATE AC", aacOk ? StageStatus.Pass : StageStatus.Fail,
+					$"Issuer declined ({keys.Arc}): AAC requested, card returned {CidName(ac2.Cid)} (CID {ac2.Cid}), AC {ac2.Ac}" + (match2 != null ? "; verified by the host" : "; NOT verified by the host"), stage2);
+				result.Completed = true;
+				return result;
+			}
 			if (!ac2.Cid.StartsWith("4"))
 				result.Summary.Add("The card did not return a TC after issuer authentication: the ARPC was not accepted (wrong method, ARC/CSU, or IMK-AC) or the card's rules forced a decline.");
 			bool tcOk = ac2.Cid.StartsWith("4") && result.TcVerified && (ac2.Sdad.Length == 0 || result.CdaVerified2);
@@ -394,7 +426,7 @@ namespace TLV_Parser
 			string mac = EmvCrypto.Mac(skMac, macInput, true, keys.MacBytes);
 			r.Trace.Add($"MAC input {EmvCrypto.ScriptMacOrderText(keys.ScriptMacOrder)}: header {header}, ATC {ac1.Atc}, ARQC {ac1.Ac} = {macInput} → {mac}");
 			var (_, swS) = EmvCardReader.Send(card, r, $"SCRIPT {name} (tag {(when == "before final GENERATE AC" ? "71" : "72")})", header + mac);
-			result.ScriptSent = true;
+			result.ScriptSent = true; result.Script = header + mac; result.ScriptTag = when == "before final GENERATE AC" ? "71" : "72";
 			result.ScriptAccepted = swS == "9000";
 			if (!result.ScriptAccepted) EmvCardReader.SetTvr(r, 5, when.StartsWith("before") ? EmvCardReader.Tvr5ScriptBefore : EmvCardReader.Tvr5ScriptAfter);
 			result.Summary.Add(swS == "9000"
@@ -452,8 +484,18 @@ namespace TLV_Parser
 			result.Cid1 = ac.Cid; result.Atc = ac.Atc; result.Arqc = acHex; result.Iad1 = ac.Iad;
 			result.Summary.Add($"GPO (contactless): CID {ac.Cid} ({CidName(ac.Cid)}), ATC {ac.Atc}, AC {acHex}, IAD {ac.Iad}");
 			DecodeIad(ac.Iad, img.SchemeName, r);
-			r.Stage("First GENERATE AC (in GPO)", acHex.Length == 16 ? (ac.Cid.StartsWith("0") ? StageStatus.Warn : StageStatus.Pass) : StageStatus.Fail,
+			r.Stage("First GENERATE AC (in GPO)", acHex.Length == 16 ? (ac.Cid.StartsWith("0") ? StageStatus.Fail : StageStatus.Pass) : StageStatus.Fail,
 				acHex.Length == 16 ? $"Card returned {CidName(ac.Cid)} (CID {ac.Cid}) in the GPO response, ATC {ac.Atc}, AC {acHex}" : "No application cryptogram (9F26) in the GPO response", "CONTACTLESS COMPLETION (GPO)");
+
+			if (result.NoIssuerKeys)
+			{
+				r.Stage("Cryptogram validation", StageStatus.NotRun, "No issuer keys for this card: the host is unavailable, the cryptogram is not validated", "APPLICATION CRYPTOGRAM VALIDATION");
+				r.Stage("Issuer authentication", StageStatus.NotRun, "Contactless EMV mode: the card has left the field; issuer authentication is not possible");
+				if (ac.Cid.StartsWith("4")) result.Tc = acHex;
+				result.Summary.Add("No issuer keys: host unavailable, cryptogram not validated.");
+				result.Completed = true;
+				return result;
+			}
 
 			// Host-side cryptogram validation over the PDOL data.
 			r.Section("APPLICATION CRYPTOGRAM VALIDATION");
@@ -480,6 +522,36 @@ namespace TLV_Parser
 			r.Stage("Second GENERATE AC", StageStatus.NotRun, "Contactless EMV mode: the GPO response completes the card's part");
 			if (ac.Cid.StartsWith("4")) { result.Tc = acHex; result.TcVerified = match != null; }
 			result.Completed = true;
+			return result;
+		}
+
+		// The terminal has no issuer keys, so no host: a TC or AAC stands; an
+		// ARQC is completed with the default action (IAC/TAC-Default) and 8A "Z3".
+		private static LiveTransactionResult UnableToGoOnline(ICardTransport card, CardReadResult r, LiveTransactionResult result, ReadOptions readOpt, CardImage img,
+			AcResponse ac1, string cdol2, string data1, Dictionary<string, string> terminalData, bool cda)
+		{
+			r.Section("UNABLE TO GO ONLINE");
+			r.Stage("Cryptogram validation", StageStatus.NotRun, "No issuer keys for this card's BIN: the host is unavailable, the cryptogram is not validated", "UNABLE TO GO ONLINE");
+			result.Completed = true;
+			if (ac1.Cid.StartsWith("4")) { result.Tc = ac1.Ac; result.Summary.Add("The card approved offline (TC); no host needed."); return result; }
+			if (!ac1.Cid.StartsWith("8")) { result.Summary.Add($"The card declined offline (CID {ac1.Cid})."); return result; }
+			string fallback = r.DefaultDecision;
+			r.Trace.Add($"No issuer keys, so no authorisation response: IAC-Default / TAC-Default say {fallback}");
+			r.Stage("Issuer authentication", StageStatus.NotRun, "Unable to go online: no ARPC available");
+			string dataU = EmvCardReader.FillDol(cdol2, readOpt, r.Un, r, new Dictionary<string, string>(terminalData) { ["8A"] = HexUtil.Hex(Encoding.ASCII.GetBytes("Z3")) });
+			int pU = fallback == "TC" ? 0x40 : 0x00;
+			var (respU, swU) = EmvCardReader.Send(card, r, $"GENERATE AC ({fallback}, unable to go online)", $"80AE{pU | (cda ? 0x10 : 0):X2}00" + (dataU.Length / 2).ToString("X2") + dataU + "00");
+			if (swU != "9000") { r.Stage("Second GENERATE AC", StageStatus.Fail, $"Refused with {swU} ({EmvCardReader.SwText(swU)})", "UNABLE TO GO ONLINE"); return result; }
+			var acU = ParseAc(respU, r);
+			if (acU.Sdad.Length > 0 && r.IccKey != null)
+			{
+				var sd = EmvCertificates.VerifySdad(r.IccKey, acU.Sdad, r.Un, EmvCertificates.TransactionDataHashCode(r.PdolData, data1 + dataU, acU.TlvsWithoutSdad));
+				result.CdaVerified2 = sd.Verified; acU = acU with { Ac = sd.Ac, Cid = sd.Cid.Length > 0 ? sd.Cid : acU.Cid };
+			}
+			result.Cid2 = acU.Cid; result.Tc = acU.Ac; result.Iad2 = acU.Iad;
+			DecodeIad(acU.Iad, img.SchemeName, r);
+			result.Summary.Add($"Unable to go online: second GENERATE AC returned {CidName(acU.Cid)} (default action {fallback})");
+			r.Stage("Second GENERATE AC (unable to go online)", StageStatus.Info, $"Default action {fallback}, card returned {CidName(acU.Cid)}", "UNABLE TO GO ONLINE");
 			return result;
 		}
 
@@ -516,7 +588,7 @@ namespace TLV_Parser
 			var r = EmvCardReader.Read(card, readOpt, catalog);
 			result.Read = r;
 			var img = r.Image ?? throw new CardReadException("The card data could not be built into an image; no ODA run.", r);
-			string aip = img.Aip ?? r.Aip;
+			string aip = r.AipFor(img);
 			bool aipSda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x40) != 0;
 			bool aipDda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x20) != 0;
 			bool aipCda = aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & 0x01) != 0;

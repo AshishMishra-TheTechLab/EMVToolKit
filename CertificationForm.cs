@@ -140,7 +140,7 @@ namespace TLV_Parser
 				else errors.Add("CVC offset must be a number from 0 to 30 (0 = first digit of the track 2 discretionary data), or blank to search.");
 			}
 			foreach (var (name, v) in new[] { ("IMK-AC", ac), ("IMK-SMI", smi), ("IMK-SMC", smc) })
-				if (v.Length > 0 && v.Length != 32 && v.Length != 48) errors.Add($"{name} must be 32 or 48 hex characters.");
+				if (KeyFieldCheck.Problem(v) is { } p) errors.Add($"{name} must be 32 or 48 hex characters: {p}.");
 			if (cvk.Length > 0 && cvk.Length != 32) errors.Add("CVK must be 32 hex characters.");
 			if (ac.Length == 0 && (smi.Length > 0 || smc.Length > 0)) errors.Add("IMK-SMI / IMK-SMC need an IMK-AC as well.");
 
