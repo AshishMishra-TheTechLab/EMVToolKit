@@ -44,6 +44,7 @@ namespace TLV_Parser
 		public Form1()
 		{
 			InitializeComponent();
+			_parser.CaLookup = (rid, index) => CaKeyStore.Current.Find(rid, index)?.Key;   // certificate breakdown after the tags
 		}
 
 		// ── PARSE ────────────────────────────────────────────────────────

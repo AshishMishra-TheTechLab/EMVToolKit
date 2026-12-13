@@ -11,14 +11,14 @@ namespace TLV_Parser
 	//   then    one section per stage: what the step does, the result, the trace
 	public static class TransactionReport
 	{
-		public static byte[] Build(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys)
-			=> Package(BuildDocumentXml(r, txn, verdict, read, keys));
+		public static byte[] Build(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys, IReadOnlyList<IsoMessage>? host = null)
+			=> Package(BuildDocumentXml(r, txn, verdict, read, keys, host));
 
 		// The same report as a PDF: the document is rendered from the very XML the .docx carries.
-		public static byte[] BuildPdf(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys)
-			=> ReportPdf.Render(BuildDocumentXml(r, txn, verdict, read, keys), "EMV Transaction Report");
+		public static byte[] BuildPdf(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys, IReadOnlyList<IsoMessage>? host = null)
+			=> ReportPdf.Render(BuildDocumentXml(r, txn, verdict, read, keys, host), "EMV Transaction Report");
 
-		public static string BuildDocumentXml(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys)
+		public static string BuildDocumentXml(CardReadResult r, LiveTransactionResult? txn, string verdict, ReadOptions read, LiveTransactionOptions? keys, IReadOnlyList<IsoMessage>? host = null)
 		{
 			var body = new StringBuilder();
 			var img = r.Image;
@@ -151,6 +151,11 @@ namespace TLV_Parser
 					body.Append(Para("Suggested action", "Heading3"));
 					body.Append(Para(PvtChecks.Suggestion(c), "Normal"));
 				}
+			}
+			if (host is { Count: > 0 })
+			{
+				body.Append(Para("Host messages (ISO 8583, test host)", "Heading2"));
+				foreach (var m in host) { foreach (var line in Iso8583.Lines(m)) body.Append(Mono(line)); body.Append(Para("", "Normal")); }
 			}
 			if (r.Warnings.Count > 0)
 			{
@@ -554,7 +559,10 @@ namespace TLV_Parser
 		}
 
 		// The one-word verdict used in the report and its file name.
-		public static string Verdict(CardReadResult r) => r.Stages.Any(s => s.Status == StageStatus.Fail) || r.Checks.Any(c => c.Status == PvtStatus.Fail) ? "FAIL" : "PASS";
+		// Nothing read (no application, no stage run) is never a PASS.
+		public static string Verdict(CardReadResult r) => r.Aid.Length == 0 || r.Stages.Count == 0
+			|| r.Stages.Any(s => s.Status == StageStatus.Fail) || r.Checks.Any(c => c.Status == PvtStatus.Fail)
+			|| r.OfflineTests.Any(t => t.Status == StageStatus.Fail) ? "FAIL" : "PASS";
 
 		private static StageStatus VerdictStatus(CardReadResult r, LiveTransactionResult? txn)
 		{

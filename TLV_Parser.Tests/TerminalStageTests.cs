@@ -21,7 +21,7 @@ public class TerminalStageTests
 
 	// A Visa CVN 18 card with a CVM list (plaintext PIN, else signature), IACs,
 	// velocity limits, a DDA key chain, and a PIN of 1234 with 3 tries.
-	private sealed class Card : ICardTransport
+	internal sealed class Card : ICardTransport
 	{
 		public string Name => "Scripted"; public string Atr => "3B00";
 		public readonly List<string> Received = new();
@@ -31,13 +31,15 @@ public class TerminalStageTests
 		public string LastOnlineAtc = "0005";       // ATC before = 0006 → 1 offline transaction
 		public string Lcol = "05", Ucol = "0A";
 		public int PinTries = 3;
+		public string CvmRules = "4103" + "1E03" + "1F00";
+		public bool DeclineFirst;
 		public bool IssuerAuthOk;
 		public readonly string CaMod, CaPriv, IpkMod, IpkPriv, IccMod, IccPriv, Cert90, Rem92, Cert9F46, Rem9F48;
 		private int _atc = 6; private string _un = "", _lastArqc = "";
 		private readonly string _udk = EmvCrypto.DeriveMasterKey(Pan, Psn, Imk), _udkSmi = EmvCrypto.DeriveMasterKey(Pan, Psn, ImkSmi);
 		private const string Cdol1 = "9F02069F03069F1A0295055F2A029A039C019F37049F35019F3403", Cdol2 = "8A029F3704";
 		public string Rec => T("5A", Pan) + T("5F24", "301231") + T("5F34", Psn) + T("8C", Cdol1) + T("8D", Cdol2) + T("9F4A", "82") + T("5F28", "0784")
-			+ T("8E", "0000000000000000" + "4103" + "1E03" + "1F00")   // X=0 Y=0: plaintext PIN if supported, else signature, else no CVM
+			+ T("8E", "0000000000000000" + CvmRules)   // default X=0 Y=0: plaintext PIN if supported, else signature, else no CVM
 			+ T("9F0E", Iac0E) + T("9F0F", Iac0F) + T("9F0D", Iac0D) + T("9F07", Auc) + T("9F14", Lcol) + T("9F23", Ucol) + T("9F49", "9F3704") + T("9F08", "0002");
 
 		public Card()
@@ -80,6 +82,7 @@ public class TerminalStageTests
 				string atc = _atc.ToString("X4");
 				string req = (p1 & 0xC0) switch { 0x80 => "80", 0x40 => "40", _ => "00" };
 				string cid = second ? (req == "40" && IssuerAuthOk ? "40" : "00") : req;   // the card follows the terminal; TC after issuer auth only
+				if (!second && DeclineFirst) cid = "00";                                  // the card declines offline whatever was asked
 				if (second && req == "40" && !IssuerAuthOk && Received.Count(x => x.StartsWith("0082")) == 0) cid = "40";   // unable to go online: card approves offline
 				string cvr = "03" + (second ? "A0" : "80") + "0000";
 				string iad = "06" + "01" + "12" + cvr;
@@ -141,6 +144,23 @@ public class TerminalStageTests
 		Assert.Contains("Transaction exceeds floor limit", Stage(t, "Terminal risk management").Summary);
 		Assert.Contains(Stage(t, "Terminal action analysis").Evidence, l => l.Contains("TAC-Online") && l.Contains("floor limit"));
 		Assert.True(t.ArqcVerified && t.TcVerified, string.Join("\n", t.Read.Trace));
+	}
+
+	[Fact]
+	public void An_offline_AAC_decline_fails_the_transaction_but_a_requested_AAC_does_not()
+	{
+		var card = new Card { DeclineFirst = true };
+		var t = LiveTransaction.Run(card, Opts(card), Keys(pin: "1234"));
+		Assert.Equal("00", t.Cid1);
+		var ac1 = t.Read.Stages.First(s => s.Name.StartsWith("First GENERATE AC"));
+		Assert.Equal(StageStatus.Fail, ac1.Status);
+		Assert.Contains("card returned AAC", ac1.Summary);
+		Assert.Equal("FAIL", TransactionReport.Verdict(t.Read));
+
+		var asked = new Card { LastOnlineAtc = "0000", Iac0E = "0000002000", Lcol = "01", Ucol = "02" };   // the terminal asks for the AAC
+		var t2 = LiveTransaction.Run(asked, Opts(asked), Keys(pin: "1234"));
+		Assert.Equal("00", t2.Cid1);
+		Assert.NotEqual(StageStatus.Fail, t2.Read.Stages.First(s => s.Name.StartsWith("First GENERATE AC")).Status);
 	}
 
 	[Fact]

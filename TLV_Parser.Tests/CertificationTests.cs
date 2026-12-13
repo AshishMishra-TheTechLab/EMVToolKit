@@ -402,6 +402,120 @@ public class CertificationTests
 		Assert.Equal(upper.Evidence.Any(e => e.Contains("odd parity")), low.Evidence.Any(e => e.Contains("odd parity")));
 	}
 
+	// ── Parser: issuer and ICC certificate breakdown (2026-12-04) ──────
+	private static (List<CertificateBreakdown.Line> Lines, string Text) Breakdown(string perso, RsaPublicKey? ca)
+	{
+		var p = new EmvTlvParser { Catalog = TagCatalog.Load(Path.Combine(AppContext.BaseDirectory, "TagCatalog"), Path.Combine(AppContext.BaseDirectory, "schemes.json")), CaLookup = (rid, idx) => ca };
+		var nodes = p.ParseEmvData(perso);
+		return (CertificateBreakdown.Build(nodes, p.Scheme, p.CaLookup), p.FormatOutput(nodes));
+	}
+
+	[Fact]
+	public void The_parser_breaks_down_both_certificates_field_by_field()
+	{
+		var f = Fx.Value;
+		var (lines, text) = Breakdown(Perso(f), f.CaKey);
+		Assert.Contains(lines, l => l.Kind == CertificateBreakdown.Kind.Section && l.Label == "ISSUER PUBLIC KEY");
+		Assert.Contains(lines, l => l.Kind == CertificateBreakdown.Kind.Section && l.Label.StartsWith("ICC PUBLIC KEY"));
+		Assert.Contains(lines, l => l.Label == "*Issuer Identification Number:" && l.Value == "47613400");
+		Assert.Contains(lines, l => l.Label == "*Certificate Format:" && l.Value == "02");
+		Assert.Contains(lines, l => l.Label == "*Application PAN:" && l.Value.StartsWith(Pan));
+		Assert.Equal(2, lines.Count(l => l.Kind == CertificateBreakdown.Kind.Ok && l.Label.StartsWith("-> Hash matched")));
+		Assert.DoesNotContain(lines, l => l.Kind == CertificateBreakdown.Kind.Fail);
+		Assert.Contains("Plaintext IPK Certificate:", text);                 // also in Copy / Save
+		Assert.Contains("Input to SHA-1 Hash:", text);
+		Assert.Contains("Full ICC PK Modulus:", text);
+	}
+
+	[Fact]
+	public void A_record_changed_after_signing_fails_the_ICC_hash_and_a_missing_CA_key_is_said()
+	{
+		var f = Fx.Value;
+		string edited = f.Rec0101.Replace(T("9F08", "008C"), T("9F08", "008D"));
+		var (lines, _) = Breakdown(Perso(f, rec0101: edited), f.CaKey);
+		Assert.Contains(lines, l => l.Kind == CertificateBreakdown.Kind.Ok && l.Label.StartsWith("-> Hash matched"));   // issuer still fine
+		Assert.Contains(lines, l => l.Kind == CertificateBreakdown.Kind.Fail && l.Label.StartsWith("-> Hash MISMATCH"));
+		Assert.Contains(lines, l => l.Kind == CertificateBreakdown.Kind.Fail && l.Label.Contains("static data"));
+
+		var (none, _) = Breakdown(Perso(f), null);
+		Assert.Contains(none, l => l.Kind == CertificateBreakdown.Kind.Fail && l.Label.Contains("not in the CA dictionary"));
+	}
+
+	[Fact]
+	public void Data_without_an_AID_finds_the_CA_key_by_its_index()
+	{
+		var f = Fx.Value;
+		string noAid = Perso(f).Replace(T("84", Aid), "");
+		Assert.DoesNotContain(T("84", Aid), noAid);
+		var p = new EmvTlvParser
+		{
+			Catalog = TagCatalog.Load(Path.Combine(AppContext.BaseDirectory, "TagCatalog"), Path.Combine(AppContext.BaseDirectory, "schemes.json")),
+			CaLookup = (rid, idx) => rid == "A000000003" ? f.CaKey : null       // the key is filed under Visa only
+		};
+		var nodes = p.ParseEmvData(noAid);
+		var lines = CertificateBreakdown.Build(nodes, p.Scheme, p.CaLookup);
+		Assert.Contains(lines, l => l.Label == "CA Public Key" && l.Value.StartsWith("RID A000000003"));
+		Assert.DoesNotContain(lines, l => l.Kind == CertificateBreakdown.Kind.Fail);
+		Assert.Equal(2, lines.Count(l => l.Kind == CertificateBreakdown.Kind.Ok && l.Label.StartsWith("-> Hash matched")));
+
+		var none = CertificateBreakdown.Build(nodes, p.Scheme, (rid, idx) => null);
+		Assert.Contains(none, l => l.Kind == CertificateBreakdown.Kind.Fail && l.Label.Contains("no AID"));
+	}
+
+	[Fact]
+	public void MChip_GPO_DGI_A005_supplies_the_AIP_and_AFL_for_the_ICC_certificate()
+	{
+		var f = Fx.Value;
+		string gpo = Dgi("9104", T("82", f.Aip) + T("94", f.Afl));
+		string a005 = Perso(f).Replace(gpo, Dgi("A005", f.Aip + f.Afl));
+		Assert.DoesNotContain(gpo, a005);
+		var (lines, _) = Breakdown(a005, f.CaKey);
+		Assert.DoesNotContain(lines, l => l.Kind == CertificateBreakdown.Kind.Fail);
+		Assert.Equal(2, lines.Count(l => l.Kind == CertificateBreakdown.Kind.Ok && l.Label.StartsWith("-> Hash matched")));
+	}
+
+	[Fact]
+	public void Without_an_AID_the_scheme_comes_from_the_PAN_or_9F7D()
+	{
+		var f = Fx.Value;
+		var p = new EmvTlvParser { Catalog = TagCatalog.Load(Path.Combine(AppContext.BaseDirectory, "TagCatalog"), Path.Combine(AppContext.BaseDirectory, "schemes.json")) };
+		p.ParseEmvData(Perso(f).Replace(T("84", Aid), ""));
+		Assert.Equal("Visa", p.Scheme?.Name);
+		Assert.Contains("PAN BIN", p.SchemeStatus);
+
+		Assert.Equal("MasterCard", EmvTlvParser.BinScheme("5290420000000001"));
+		Assert.Equal("MasterCard", EmvTlvParser.BinScheme("2221000000000009"));
+		Assert.Equal("Visa", EmvTlvParser.BinScheme("4761340000000019"));
+		Assert.Equal("Amex", EmvTlvParser.BinScheme("371449635398431"));
+		Assert.Equal("", EmvTlvParser.BinScheme("9999990000000000"));
+	}
+
+	[Fact]
+	public void The_same_ICC_certificate_on_contact_and_contactless_is_marked_as_an_issue()
+	{
+		var f = Fx.Value;
+		string clRec = T("5A", Pan) + T("5F24", "301231") + T("9F6C", "0000") + T("9F4A", "82");
+		string copied = T("9F46", f.Cert9F46) + T("9F47", "03") + T("9F48", f.Rem9F48);       // the contact certificate, reused
+		string clSide = Dgi("9105", T("82", "2000") + T("94", "1801010118020200")) + "~" + Dgi("0301", T("70", clRec)) + "~" + Dgi("0302", T("70", copied)) + "~";
+		var p = new EmvTlvParser { Catalog = TagCatalog.Load(Path.Combine(AppContext.BaseDirectory, "TagCatalog"), Path.Combine(AppContext.BaseDirectory, "schemes.json")), CaLookup = (rid, idx) => f.CaKey };
+		var nodes = p.ParseEmvData(Perso(f, contactless: clSide));
+		var rows = Flatten(nodes).Where(n => n.Tag == "9F46").ToList();
+		Assert.Equal(2, rows.Count);
+		Assert.All(rows, r => Assert.Contains("[Issue: same ICC certificate as DGI", r.Value));
+		Assert.All(rows, r => Assert.True(p.RowFails(r.Value)));
+		Assert.Contains(rows, r => r.Value.Contains("(contactless)"));
+		Assert.Contains(rows, r => r.Value.Contains("(contact)"));
+		var lines = CertificateBreakdown.Build(nodes, p.Scheme, p.CaLookup);
+		Assert.Equal(2, lines.Count(l => l.Kind == CertificateBreakdown.Kind.Fail && l.Label.Contains("Same ICC certificate (9F46)")));
+
+		// Distinct certificates are not marked.
+		var ok = new EmvTlvParser { Catalog = p.Catalog }.ParseEmvData(Perso(f, contactless: ContactlessSide(f, "2000", out _)));
+		Assert.DoesNotContain(Flatten(ok), n => n.Tag == "9F46" && n.Value.Contains("same ICC certificate"));
+	}
+
+	private static IEnumerable<EmvTlvParser.TlvData> Flatten(IEnumerable<EmvTlvParser.TlvData> nodes)
+		=> nodes.SelectMany(n => new[] { n }.Concat(Flatten(n.Children)));
+
 	// ── the tab itself ───────────────────────────────────────────────────
 	[Fact]
 	public void Certification_tab_runs_the_checks_and_shows_the_card_image()

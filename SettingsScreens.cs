@@ -252,6 +252,7 @@ namespace TLV_Parser
 			_kcv = new Label { AutoSize = true, ForeColor = UiKit.TextSecondary, Font = UiFonts.Mono, Margin = new Padding(0, 0, 0, Theme.S.Sm) };
 			UiKit.AddRow(Stack, _kcv);
 			foreach (var t in new[] { _imkAc, _imkSmi, _imkSmc, _kmc, _cvk, _pvk }) t.TextChanged += (s, e) => ShowKcv();
+			KeyFieldCheck.Attach(_imkAc); KeyFieldCheck.Attach(_imkSmi); KeyFieldCheck.Attach(_imkSmc);
 
 			_new = UiKit.GhostButton("New profile", 120); _save = UiKit.PrimaryButton("Save", 110); _delete = UiKit.GhostButton("Delete", 100, UiKit.Danger);
 			Buttons.Controls.AddRange(new Control[] { _save, _new, _delete });

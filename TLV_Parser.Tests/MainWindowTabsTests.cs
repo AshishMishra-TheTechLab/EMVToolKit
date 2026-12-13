@@ -47,7 +47,7 @@ public class MainWindowTabsTests
 
 			// Pages follow the rail: the Data group, then keys, card, settings, help.
 			Assert.Equal(
-				new[] { "Parser", "Compare", "Data Validation", "ALU Viewer", "Profile Compare", "CA", "IPK", "Certification", "Card Reader", "Schemes", "Issuer Keys", "CA Keys", "Status Words", "Glossary" },
+				new[] { "Parser", "Compare", "Data Validation", "ALU Viewer", "Profile Compare", "CA", "IPK", "Certification", "Card Reader", "Transaction", "Schemes", "Issuer Keys", "Issuer Setup", "CA Keys", "Status Words", "Glossary" },
 				tabs.TabPages.Cast<TabPage>().Select(p => p.Text.Trim()).ToArray());
 
 			Assert.IsType<DataValidatorForm>(tabs.TabPages[2].Controls[0]);

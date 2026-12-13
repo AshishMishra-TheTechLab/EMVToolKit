@@ -391,7 +391,7 @@ namespace TLV_Parser
 
 		public static string PassVerdict(RunOutcome o)
 		{
-			if (o.Error != null || o.Read == null) return "FAIL";
+			if (o.Error != null || o.Read == null || o.Read.Aid.Length == 0 || o.Read.Stages.Count == 0) return "FAIL";
 			if (o.Read.Stages.Any(s => s.Status == StageStatus.Fail) || o.Read.Checks.Any(c => c.Status == PvtStatus.Fail)) return "FAIL";
 			if (o.Read.Stages.Any(s => s.Status == StageStatus.Warn) || o.Read.Checks.Any(c => c.Status == PvtStatus.Warn)) return "WARN";
 			return "PASS";
@@ -429,7 +429,7 @@ namespace TLV_Parser
 				var stub = new CardReadResult { Reader = a.Read.Reader, Interface = label.ToLowerInvariant(), Aid = a.Read.Aid };
 				if (b == null)
 				{
-					stub.Stages.Add(new StageResult { Name = "Card presented", Status = StageStatus.NotRun, Summary = "No card was presented on this interface within 60 seconds; only the other interface was run." });
+					stub.Stages.Add(new StageResult { Name = "Card presented", Status = StageStatus.Fail, Summary = "No card was presented on this interface within 60 seconds, so it was not tested; a run of both interfaces passes only when both pass." });
 					stub.Warnings.Add("Pass skipped: no card presented within 60 seconds.");
 				}
 				else
@@ -486,6 +486,13 @@ namespace TLV_Parser
 		{
 			string? reader = PickReader();
 			if (reader == null && ConnectOverride == null) return null;
+			var bad = KeyFieldCheck.Problems(("IMK-AC", txtImkAc.Text), ("IMK-SMI", txtImkSmi.Text), ("IMK-SMC", txtImkSmc.Text));
+			if (bad.Count > 0)
+			{
+				lblStatus.Text = "Fix the issuer keys first — " + string.Join("; ", bad);
+				SetVerdict("KEYS INVALID — " + string.Join("; ", bad), StageStatus.Fail);
+				return null;
+			}
 			var keys = TransactionOptions();
 			bool imkOk = keys.ImkAc.Length is 32 or 48;
 			if (ConnectOverride != null)
@@ -975,6 +982,9 @@ namespace TLV_Parser
 			{
 				var failedTests = r.OfflineTests.Where(t => t.Status == StageStatus.Fail).ToList();
 				string list = string.Join(", ", r.OfflineTests.Select(t => $"{t.Label} {(t.Status == StageStatus.Pass ? "passed" : t.Status == StageStatus.Fail ? "FAILED" : t.Status == StageStatus.Warn ? "not verified" : "not applicable")}"));
+				var failedSteps = r.Stages.Where(st => st.Status == StageStatus.Fail).ToList();
+				if (failedSteps.Count > 0)
+					return ($"FAILED — {string.Join("; ", failedSteps.Select(st => st.Name + ": " + st.Summary))} · {list}", StageStatus.Fail);
 				return (failedTests.Count > 0 ? "OFFLINE TESTS FAILED — " + list : "OFFLINE TESTS PASSED — " + list, failedTests.Count > 0 ? StageStatus.Fail : r.OfflineTests.Any(t => t.Status == StageStatus.Pass) ? StageStatus.Pass : StageStatus.Warn);
 			}
 			if (txn is { OdaOnly: true })
@@ -998,6 +1008,10 @@ namespace TLV_Parser
 			// With two interfaces the names carry a prefix; the key is what follows it.
 			static string Key(string name) { int d = name.IndexOf(" · ", StringComparison.Ordinal); string n = d > 0 ? name.Substring(d + 3) : name; return n.Split(" (")[0].Split(" with ")[0]; }
 			var failedStages = r.Stages.Where(s => s.Status == StageStatus.Fail).ToList();
+			// An offline decline (AAC on the first GENERATE AC, or in the contactless GPO) fails the card.
+			bool IsDecline(StageResult s) => Key(s.Name) is "First GENERATE AC" && (s.Summary.Contains("card returned AAC") || s.Summary.Contains("Card returned AAC"));
+			if (failedStages.Count > 0 && failedStages.All(IsDecline))
+				return ("DECLINED OFFLINE — " + string.Join("; ", failedStages.Select(s => $"{s.Name}: {s.Summary}")), StageStatus.Fail);
 			if (failedStages.Count > 0)
 				return ("TRANSACTION FAILED — " + string.Join("; ", failedStages.Select(s => $"{s.Name}: {s.Summary}")), StageStatus.Fail);
 			var parts = new List<string>();
@@ -1012,7 +1026,7 @@ namespace TLV_Parser
 			if (Has("Dynamic data authentication", StageStatus.Pass)) parts.Add("DDA passed");
 			if (Has("Issuer script", StageStatus.Pass)) parts.Add("script accepted");
 			bool declined = r.Stages.Any(s => Key(s.Name) == "First GENERATE AC" && s.Status == StageStatus.Warn && s.Summary.Contains("AAC"));
-			if (declined) return ("DECLINED OFFLINE — the card returned an AAC on the first GENERATE AC" + (parts.Count > 0 ? "; " + string.Join(", ", parts) : ""), StageStatus.Warn);
+			if (declined) return ("DECLINED OFFLINE — the card returned an AAC on the first GENERATE AC" + (parts.Count > 0 ? "; " + string.Join(", ", parts) : ""), StageStatus.Fail);
 			if (Any("First GENERATE AC") && Has("First GENERATE AC", StageStatus.Pass) && r.Stages.Any(s => Key(s.Name) == "First GENERATE AC" && s.Summary.Contains("returned TC"))) parts.Insert(0, "approved offline with a TC");
 			string approved = parts.Count > 0 ? string.Join(", ", parts.Distinct()) : "all planned steps completed";
 			return ("TRANSACTION APPROVED — " + approved, StageStatus.Pass);

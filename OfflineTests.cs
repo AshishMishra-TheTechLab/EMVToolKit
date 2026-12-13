@@ -135,7 +135,7 @@ namespace TLV_Parser
 
 		private static bool AipBit(CardReadResult r, int mask)
 		{
-			string aip = r.Image?.Aip ?? r.Aip;
+			string aip = r.AipFor(r.Image);
 			return aip.Length == 4 && (Convert.ToInt32(aip.Substring(0, 2), 16) & mask) != 0;
 		}
 
@@ -159,7 +159,7 @@ namespace TLV_Parser
 				return (r, StageStatus.NotRun, AipBit(r, 0x40) ? "The AIP offers SDA but the card has no signed static application data (93)." : "Not applicable: the card does not support SDA (no AIP bit, no tag 93).");
 			if (NoKeyReason(r, icc: false) is { } why) return (r, StageStatus.Warn, "SDA not verified: " + why + ".");
 			var notes = new List<string>();
-			var check = EmvCertificates.VerifySsad(r.IssuerKey!, img.First("93")!, img.StaticDataToBeAuthenticated(r.Afl, img.Aip ?? r.Aip, notes));
+			var check = EmvCertificates.VerifySsad(r.IssuerKey!, img.First("93")!, img.StaticDataToBeAuthenticated(r.Afl, r.AipFor(img), notes));
 			r.Section("SDA TEST");
 			r.Trace.AddRange(check.Lines.Select(l => "  " + l));
 			r.Trace.AddRange(check.Problems.Select(p => "  ! " + p));
