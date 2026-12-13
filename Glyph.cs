@@ -15,6 +15,7 @@ namespace TLV_Parser
 		public const string Reader      = "\uE8C8";  // card
 		public const string Schemes     = "\uE8EC";  // grid
 		public const string IssuerKeys  = "\uE8D7";  // key
+		public const string Issuer      = "\uE825";  // bank
 		public const string CaKeys      = "\uE8F1";  // library
 		public const string StatusWords = "\uE946";  // info
 		public const string Glossary    = "\uE82D";  // book

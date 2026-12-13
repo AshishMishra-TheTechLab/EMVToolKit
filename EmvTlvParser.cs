@@ -61,7 +61,69 @@ namespace TLV_Parser
 			var result = ParseRaw(emvData);
 			SelectScheme(result);
 			ApplyScheme(result);
+			MarkSameAfls(result);
+			MarkSameIccCerts(result);
 			return result;
+		}
+
+		// Two AFLs (94, or a scheme's contactless AFL such as Maal D8 or
+		// Mastercard D9) in different DGIs or tags with the same value: the
+		// contact and contactless interfaces would read the same records,
+		// which is a personalisation issue. Both rows are marked.
+		private void MarkSameAfls(List<TlvData> items)
+		{
+			var afls = new List<TlvData>();
+			void Collect(IEnumerable<TlvData> list)
+			{
+				foreach (var t in list)
+				{
+					if (!t.NotTlv && (t.Tag == "94" || ResolveKind(t.Tag) == TagKind.Afl) && !string.IsNullOrEmpty(t.RawValue)) afls.Add(t);
+					if (t.Children.Count > 0) Collect(t.Children);
+				}
+			}
+			Collect(items);
+			foreach (var group in afls.GroupBy(a => a.RawValue.ToUpperInvariant()).Where(g => g.Select(a => a.Tag + "/" + a.Dgi).Distinct().Count() > 1))
+				foreach (var a in group)
+				{
+					var others = group.Where(o => !ReferenceEquals(o, a)).Select(o => $"tag {o.Tag} in DGI {o.Dgi}").Distinct();
+					a.Value = (a.Value.Contains("-->") ? a.Value : a.Value + "  -->") + $" [Issue: same AFL as {string.Join(", ", others)}; contact and contactless should differ]";
+				}
+		}
+
+		// The same ICC Public Key Certificate (9F46) personalised for contact
+		// and contactless: each interface signs its own static data (its own
+		// AFL records and AIP), so one certificate cannot verify on both and
+		// offline data authentication fails on one interface. Both rows are marked.
+		private void MarkSameIccCerts(List<TlvData> items)
+		{
+			var certs = new List<TlvData>();
+			void Collect(IEnumerable<TlvData> list)
+			{
+				foreach (var t in list)
+				{
+					if (!t.NotTlv && t.Tag == "9F46" && !string.IsNullOrEmpty(t.RawValue)) certs.Add(t);
+					if (t.Children.Count > 0) Collect(t.Children);
+				}
+			}
+			Collect(items);
+			var dupes = certs.GroupBy(c => c.RawValue.ToUpperInvariant()).Where(g => g.Select(c => c.Dgi).Distinct().Count() > 1).ToList();
+			if (dupes.Count == 0) return;
+			CardImage? img = null;
+			try { img = CardImage.Build(items, Scheme); } catch { }
+			string Iface(TlvData c) => img?.InterfaceOf(new TagOccurrence { Tag = "9F46", Value = c.RawValue, Dgi = (c.Dgi ?? "").ToUpperInvariant() }) ?? "interface unknown";
+			foreach (var group in dupes)
+			{
+				var ifaces = group.Select(Iface).ToList();
+				bool both = ifaces.Contains("contact") && ifaces.Contains("contactless");
+				foreach (var c in group)
+				{
+					var others = group.Where(o => !ReferenceEquals(o, c)).Select(o => $"DGI {o.Dgi} ({Iface(o)})").Distinct();
+					string why = both || ifaces.Any(i => i == "interface unknown")
+						? "contact and contactless need their own certificate, each signing its own static data (AFL records + AIP)"
+						: "the same certificate is personalised twice";
+					c.Value = (c.Value.Contains("-->") ? c.Value : c.Value + "  -->") + $" [Issue: same ICC certificate as {string.Join(", ", others)}; {why}]";
+				}
+			}
 		}
 
 		// ── SCHEME SELECTION ─────────────────────────────────────────────
@@ -81,8 +143,11 @@ namespace TLV_Parser
 
 			if (hits.Count == 0)
 			{
-				Scheme = null;
-				SchemeStatus = "Scheme: not detected (no 4F / 84 in data)";
+				var (guess, from) = SchemeWithoutAid(items);
+				Scheme = guess!;
+				SchemeStatus = guess != null
+					? $"Scheme: {guess.Name} (auto from {from}; no 4F / 84 in data)"
+					: "Scheme: not detected (no 4F / 84 in data)";
 				return;
 			}
 
@@ -92,6 +157,45 @@ namespace TLV_Parser
 				? $"Scheme: {Scheme.Name} (auto from {hits[0].Tag})"
 				: $"Scheme: {Scheme.Name} (auto from {hits[0].Tag}; also saw "
 				  + string.Join(", ", distinct.Skip(1).Select(s => s.Name)) + ")";
+		}
+
+		// No AID in the data: the Application Code Level (9F7D, Visa VSDC
+		// applets name themselves there) and then the PAN's BIN range.
+		private (SchemeCatalog? Scheme, string From) SchemeWithoutAid(List<TlvData> items)
+		{
+			string? acl = FindRaw(items, "9F7D");
+			if (acl != null && HexUtil.IsHex(acl) && acl.Length % 2 == 0)
+			{
+				string text = new string(Convert.FromHexString(acl).Select(b => b is >= 0x20 and < 0x7F ? (char)b : ' ').ToArray()).ToUpperInvariant();
+				if ((text.Contains("VSDC") || text.Contains("VIS ")) && Catalog.FindByName("Visa") is { } v) return (v, "9F7D Application Code Level");
+			}
+			string? pan = FindRaw(items, "5A")?.TrimEnd('F', 'f');
+			if (pan == null && FindRaw(items, "57") is { } t2) { int d = t2.ToUpperInvariant().IndexOf('D'); if (d > 0) pan = t2.Substring(0, d); }
+			if (pan == null || pan.Length < 6 || !pan.All(char.IsDigit)) return (null, "");
+			string name = BinScheme(pan);
+			return name.Length > 0 && Catalog.FindByName(name) is { } s ? (s, $"PAN BIN {pan.Substring(0, 6)}") : (null, "");
+		}
+
+		public static string BinScheme(string pan)
+		{
+			int p2 = int.Parse(pan.Substring(0, 2)), p3 = int.Parse(pan.Substring(0, 3)), p4 = int.Parse(pan.Substring(0, 4));
+			if (pan[0] == '4') return "Visa";
+			if (p2 is >= 51 and <= 55 || p4 is >= 2221 and <= 2720) return "MasterCard";
+			if (p2 is 34 or 37) return "Amex";
+			if (p2 == 62) return "UnionPay";
+			if (p4 == 6011 || p2 == 65 || p3 is >= 644 and <= 649) return "Discover";
+			if (p4 is >= 3528 and <= 3589) return "JCB";
+			return "";
+		}
+
+		private static string? FindRaw(List<TlvData> items, string tag)
+		{
+			foreach (var t in items)
+			{
+				if (t.Tag.Equals(tag, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(t.RawValue)) return t.RawValue;
+				if (t.Children.Count > 0 && FindRaw(t.Children, tag) is { } r) return r;
+			}
+			return null;
 		}
 
 		private void CollectAidHits(List<TlvData> items, List<(SchemeCatalog, string)> hits)
@@ -804,11 +908,18 @@ namespace TLV_Parser
 		{
 			string v = value.Trim().ToUpper();
 
-			if (v.Length == 0 || v.Length % 8 != 0 || !IsValidHex(v))
+			// Maal personalises each AFL entry with a fifth byte, 80, after the
+			// four EMV bytes (08010201 80 18020500 80): valid for Maal.
+			bool maal5 = string.Equals(Scheme?.Name, "Maal", StringComparison.OrdinalIgnoreCase)
+				&& v.Length > 0 && v.Length % 10 == 0 && IsValidHex(v)
+				&& Enumerable.Range(0, v.Length / 10).All(k => v.Substring(k * 10 + 8, 2) == "80");
+			int step = maal5 ? 10 : 8;
+
+			if (v.Length == 0 || v.Length % step != 0 || !IsValidHex(v))
 				return $"{value}  -->  [Invalid AFL]";
 
 			var entries = new List<string>();
-			for (int i = 0; i < v.Length; i += 8)
+			for (int i = 0; i < v.Length; i += step)
 			{
 				int b1    = Convert.ToInt32(v.Substring(i, 2), 16);
 				int first = Convert.ToInt32(v.Substring(i + 2, 2), 16);
@@ -819,7 +930,7 @@ namespace TLV_Parser
 				bool ok = (b1 & 0x07) == 0 && sfi >= 1 && sfi <= 30
 					   && first >= 1 && last >= first && oda <= last - first + 1;
 				if (!ok)
-					return $"{value}  -->  entry {i / 8 + 1} ({v.Substring(i, 8)}) is malformed [Invalid AFL]";
+					return $"{value}  -->  entry {i / step + 1} ({v.Substring(i, step)}) is malformed [Invalid AFL]";
 
 				string records = first == last
 					? $"record {first} (DGI {sfi:X2}{first:X2})"
@@ -829,7 +940,7 @@ namespace TLV_Parser
 							  : oda == last - first + 1 ? (oda == 1 ? "signed for offline auth" : "all signed for offline auth")
 							  : $"first {oda} signed for offline auth";
 
-				entries.Add($"SFI {sfi}: {records}, {signed}");
+				entries.Add($"SFI {sfi}: {records}, {signed}" + (maal5 ? " (Maal flag 80)" : ""));
 			}
 
 			return $"{value}  -->  " + string.Join(" | ", entries);
@@ -968,7 +1079,19 @@ namespace TLV_Parser
 			if (string.IsNullOrEmpty(status)) return false;
 			return status.IndexOf("Invalid", StringComparison.OrdinalIgnoreCase) >= 0
 				|| status.IndexOf("Expired", StringComparison.OrdinalIgnoreCase) >= 0
-				|| status.IndexOf("Not Active", StringComparison.OrdinalIgnoreCase) >= 0;
+				|| status.IndexOf("Not Active", StringComparison.OrdinalIgnoreCase) >= 0
+				|| status.IndexOf("Issue", StringComparison.OrdinalIgnoreCase) >= 0;
+		}
+
+		// The row's own state (the last [..] after "-->") names a failure.
+		public bool RowFails(string? value)
+		{
+			if (string.IsNullOrEmpty(value)) return false;
+			int arrow = value.IndexOf("-->", StringComparison.Ordinal);
+			if (arrow < 0) return false;
+			string decoded = value.Substring(arrow);
+			int b = decoded.LastIndexOf('['), e = decoded.LastIndexOf(']');
+			return b >= 0 && e > b && IsValidationFailure(decoded.Substring(b, e - b + 1));
 		}
 
 		// ── PUBLIC: LUHN CHECK ────────────────────────────────────────────
@@ -1071,6 +1194,9 @@ namespace TLV_Parser
 			foreach (var item in rootItems)
 				WriteNode(item);
 
+			var certs = CaLookup == null ? new List<CertificateBreakdown.Line>() : CertificateBreakdown.Build(rootItems, Scheme, CaLookup);
+			if (certs.Count > 0) sb.AppendLine().AppendLine(CertificateBreakdown.Text(certs));
+
 			return sb.ToString();
 		}
 
@@ -1094,6 +1220,7 @@ namespace TLV_Parser
 			Color columnDgi  = dark ? Color.FromArgb(232, 143, 93)  : Color.FromArgb(211, 84, 0);     // DGI hex
 			Color colSuccess = Theme.Bar(Theme.Status.Pass);
 			Color colFailure = Theme.Bar(Theme.Status.Fail);
+			Color colFailRow = Theme.Bg(Theme.Status.Fail);   // background of a whole failed row
 
 			string lastSection = null;
 			int lastRecord = -1;
@@ -1133,6 +1260,7 @@ namespace TLV_Parser
 
 				string indent = new string('\t', tlv.Depth + 1);
 				string len = tlv.Length.ToString("X2");
+				int lineStart = rtb.TextLength;   // a failed line is highlighted whole, below
 
 				Append(indent, colDefault, bold: true);
 				Append("DGI: ", colDgi, bold: true);
@@ -1183,7 +1311,17 @@ namespace TLV_Parser
 					Append(tlv.Value, colValue, bold: true);
 				}
 
+				// A row whose state names a failure is shaded across its whole width.
+				if (RowFails(tlv.Value))
+				{
+					rtb.SelectionStart = lineStart;
+					rtb.SelectionLength = rtb.TextLength - lineStart;
+					rtb.SelectionBackColor = colFailRow;
+					rtb.SelectionLength = 0;
+				}
 				Append(Environment.NewLine, colDefault);
+				rtb.SelectionStart = rtb.TextLength;
+				rtb.SelectionBackColor = rtb.BackColor;
 
 				foreach (var child in tlv.Children)
 					WriteNode(child);
@@ -1191,6 +1329,34 @@ namespace TLV_Parser
 
 			foreach (var item in rootItems)
 				WriteNode(item);
+
+			// Issuer and ICC certificates, field by field, after the tags.
+			var certs = CaLookup == null ? new List<CertificateBreakdown.Line>() : CertificateBreakdown.Build(rootItems, Scheme, CaLookup);
+			if (certs.Count > 0) Append(Environment.NewLine, colDefault);
+			foreach (var l in certs)
+			{
+				int start = rtb.TextLength;
+				switch (l.Kind)
+				{
+					case CertificateBreakdown.Kind.Rule: Append(l.Label, colSection); break;
+					case CertificateBreakdown.Kind.Section: Append(l.Label, colSection, bold: true); break;
+					case CertificateBreakdown.Kind.Value: Append(l.Label + l.Value, colValue, bold: true); break;
+					case CertificateBreakdown.Kind.Ok: Append(l.Label, colSuccess, bold: true); break;
+					case CertificateBreakdown.Kind.Fail: Append(l.Label, colFailure, bold: true); break;
+					default:
+						Append(l.Label, l.Kind == CertificateBreakdown.Kind.Field ? colTagName : colDgi, bold: true);
+						if (l.Value.Length > 0) Append(" " + l.Value, colValue, bold: true);
+						break;
+				}
+				if (l.Kind == CertificateBreakdown.Kind.Fail)
+				{
+					rtb.SelectionStart = start; rtb.SelectionLength = rtb.TextLength - start;
+					rtb.SelectionBackColor = colFailRow; rtb.SelectionLength = 0;
+				}
+				Append(Environment.NewLine, colDefault);
+				rtb.SelectionStart = rtb.TextLength;
+				rtb.SelectionBackColor = rtb.BackColor;
+			}
 
 			rtb.SelectionStart = 0;
 			rtb.ResumeLayout();
@@ -1234,6 +1400,10 @@ namespace TLV_Parser
 		// ── PUBLIC: TAG NAME LOOKUP ───────────────────────────────────────
 		// Uses the scheme from the most recent parse (or ForcedSchemeName).
 		public string GetTagName(string tag) => Catalog.ResolveName(tag, Scheme);
+
+		// (RID, CA index) → CA public key, for the issuer / ICC certificate breakdown
+		// printed after the tags. Null: no breakdown.
+		public Func<string, string, RsaPublicKey?>? CaLookup { get; set; }
 
 		// A PAN of zeros passes the Luhn sum (0 is a multiple of 10) but is no PAN:
 		// it is an unpersonalised value.

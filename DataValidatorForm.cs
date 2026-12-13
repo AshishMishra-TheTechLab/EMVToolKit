@@ -20,6 +20,7 @@ namespace TLV_Parser
 			InitializeComponent();
 
 			btnValidate.Click += BtnValidate_Click;
+			btnGenerate.Click += BtnGenerate_Click;
 			btnClear.Click    += BtnClear_Click;
 
 			// Auto-uppercase hex fields
@@ -33,8 +34,78 @@ namespace TLV_Parser
 			txt8000Data.KeyPress += (s, e) => FilterHex(e);
 		}
 
+		private bool lastWasGenerate;
+
+		private void RerunLast()
+		{
+			if (lastWasGenerate) BtnGenerate_Click(this, EventArgs.Empty);
+			else BtnValidate_Click(this, EventArgs.Empty);
+		}
+
+		private void BtnGenerate_Click(object sender, EventArgs e)
+		{
+			lastWasGenerate = true;
+			string pan    = (txtPan.Text    ?? "").Trim();
+			string panSeq = (txtPanSeq.Text ?? "").Trim();
+			string imkKey = (txtImkKey.Text ?? "").Trim().ToUpperInvariant();
+
+			txtResult.Clear();
+			txtResult.SuspendLayout();
+
+			AppendLine("DGI 8000 GENERATION RESULT", MutedText, bold: true);
+			AppendLine(new string('─', 60), MutedText);
+			AppendLine("", MutedText);
+
+			bool panLengthOk = pan.Length == 16 && IsAllDigits(pan);
+			bool panLuhnOk   = panLengthOk && LuhnCheck(pan);
+			if (!panLengthOk)
+				WriteResult("PAN", pan, false, "PAN must be exactly 16 numeric characters");
+			else if (!panLuhnOk)
+				WriteResult("PAN", pan, false, "Invalid PAN (failed Luhn check)");
+			else
+				WriteResult("PAN", pan, true, "PAN Verified");
+
+			bool seqOk = panSeq.Length == 2 && IsAllDigits(panSeq);
+			WriteResult("PAN Sequence", panSeq, seqOk,
+				seqOk ? "PAN Sequence Valid" : "PAN Sequence must be exactly 2 numeric characters");
+
+			bool imkOk = (imkKey.Length == 32 || imkKey.Length == 48) && IsHex(imkKey);
+			WriteResult("IMK Key", imkKey, imkOk,
+				imkOk ? $"IMK Key Valid ({imkKey.Length} hex chars)" : "IMK Key must be 32 or 48 hexadecimal characters");
+
+			AppendLine(new string('─', 60), MutedText);
+			if (!panLuhnOk || !seqOk || !imkOk)
+			{
+				AppendLine("Cannot generate — fix PAN, PAN Sequence, and IMK Key first", FailColor, bold: true);
+			}
+			else
+			{
+				try
+				{
+					string generated = Generate8000Data(pan, panSeq, imkKey);
+					txt8000Data.Text = generated;
+					AppendLine("Generated DGI 8000 Data:", MutedText, bold: true);
+					AppendLine("  AC  UDK : " + generated.Substring(0, 32), OkColor);
+					AppendLine("  MAC UDK : " + generated.Substring(32, 32), OkColor);
+					AppendLine("  ENC UDK : " + generated.Substring(64, 32), OkColor);
+					AppendLine("", MutedText);
+					AppendLine("  " + generated, OkColor, bold: true);
+					AppendLine("", MutedText);
+					AppendLine("Copied into the DGI 8000 data field.", MutedText);
+				}
+				catch (Exception ex)
+				{
+					AppendLine($"8000 generation failed: {ex.Message}", FailColor, bold: true);
+				}
+			}
+
+			txtResult.SelectionStart = 0;
+			txtResult.ResumeLayout();
+		}
+
 		private void BtnValidate_Click(object sender, EventArgs e)
 		{
+			lastWasGenerate = false;
 			string pan       = (txtPan.Text       ?? "").Trim();
 			string panSeq    = (txtPanSeq.Text    ?? "").Trim();
 			string imkKey    = (txtImkKey.Text    ?? "").Trim().ToUpperInvariant();

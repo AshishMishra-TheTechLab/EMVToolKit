@@ -88,6 +88,7 @@ namespace TLV_Parser
 		{
 			if (value.Length == 0) return null;
 			if (!HexUtil.IsHex(value) || value.Length is not (32 or 48)) return $"{name} must be 32 or 48 hex characters (a double- or triple-length DES key).";
+			if (KeyFieldCheck.Problem(value) is { } weak) return $"{name}: {weak}.";
 			return null;
 		}
 
@@ -95,14 +96,14 @@ namespace TLV_Parser
 
 		// ── DPAPI (CryptProtectData), current user ───────────────────────
 		private const string Prefix = "dpapi:";
-		private static string Protect(string plain)
+		internal static string Protect(string plain)
 		{
 			if (plain.Length == 0) return "";
 			try { return Prefix + Convert.ToBase64String(Dpapi(Encoding.UTF8.GetBytes(plain), protect: true)); }
 			catch { return plain; }
 		}
 
-		private static string Unprotect(string stored)
+		internal static string Unprotect(string stored)
 		{
 			if (!stored.StartsWith(Prefix, StringComparison.Ordinal)) return stored;
 			try { return Encoding.UTF8.GetString(Dpapi(Convert.FromBase64String(stored.Substring(Prefix.Length)), protect: false)); }

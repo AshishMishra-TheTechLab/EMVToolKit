@@ -149,10 +149,36 @@ namespace TLV_Parser
 				}
 			}
 
+			// M/Chip Advance personalises the GPO response as DGI A005 (contact)
+			// and B005 (contactless): AIP (2 bytes) || AFL. With no 82 / 94 of
+			// its own, the image takes the AIP and AFL from them so the static
+			// data to be authenticated (and the ICC certificates) can be built.
+			GpoDgi(img, "A005", contactless: false);
+			GpoDgi(img, "B005", contactless: true);
+
 			img.HasContactless = img.HasPpse || img.ContactlessAfl != null
 				|| img.Dgis.Any(d => d.StartsWith("D01", StringComparison.OrdinalIgnoreCase))   // Maal / VIS contactless
 				|| img.Tags.Any(t => t.Tag is "9F66" or "9F6C" or "9F6E");
 			return img;
+		}
+
+		private static void GpoDgi(CardImage img, string dgi, bool contactless)
+		{
+			var occ = img.Tags.FirstOrDefault(t => t.Tag == dgi && t.Dgi == dgi);
+			if (occ == null) return;
+			string v = occ.Value.ToUpperInvariant();
+			if (v.Length < 12 || (v.Length - 4) % 8 != 0 || !HexUtil.IsHex(v)) return;
+			string afl = v.Substring(4);
+			for (int i = 0; i < afl.Length; i += 8)
+			{
+				int sfi = Convert.ToInt32(afl.Substring(i, 2), 16), first = Convert.ToInt32(afl.Substring(i + 2, 2), 16),
+					last = Convert.ToInt32(afl.Substring(i + 4, 2), 16), signed = Convert.ToInt32(afl.Substring(i + 6, 2), 16);
+				if ((sfi & 7) != 0 || sfi >> 3 is < 1 or > 30 || first < 1 || last < first || signed > last - first + 1) return;
+			}
+			if (contactless ? img.ContactlessAfl != null : img.Afl != null) return;
+			if (contactless && img.Afl == null) return;              // the contact AFL must come first
+			img.Tags.Add(new TagOccurrence { Tag = "82", Value = v.Substring(0, 4), Dgi = dgi, Section = occ.Section });
+			img.Tags.Add(new TagOccurrence { Tag = "94", Value = afl, Dgi = dgi, Section = occ.Section });
 		}
 
 		private static void Collect(CardImage img, EmvTlvParser.TlvData node, string dgi, string section)

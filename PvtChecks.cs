@@ -225,7 +225,7 @@ namespace TLV_Parser
 			}
 
 			if (img == null) { return list; }
-			string aip = img.Aip ?? r.Aip;
+			string aip = r.AipFor(img);
 			bool aipSda = Bit(aip, 0, 0x40), aipDda = Bit(aip, 0, 0x20), aipCda = Bit(aip, 0, 0x01), aipCvm = Bit(aip, 0, 0x10);
 
 			// ── Cryptography ─────────────────────────────────────────────
@@ -642,7 +642,7 @@ namespace TLV_Parser
 				Note(c, $"Decoded as {d.Format}.");
 			}
 
-			string aip = img.Aip ?? r.Aip;
+			string aip = r.AipFor(img);
 			bool mastercard = scheme.Name.Contains("master", StringComparison.OrdinalIgnoreCase), visa = scheme.Name.Equals("Visa", StringComparison.OrdinalIgnoreCase);
 			c = C(g, "SCH 030", "Mastercard contactless: the AIP announces EMV mode (byte 2 bit 8)");
 			if (!mastercard || !contactless) Na(c, mastercard ? "contact interface" : $"not a Mastercard application");
@@ -1215,7 +1215,7 @@ namespace TLV_Parser
 			var ipk = r.IssuerKey!;
 			string cert = img.First("9F46")!;
 			if (cert.Length / 2 == ipk.Bytes) ok(c, $"The length of the ICC certificate ({cert.Length / 2} bytes) equals the issuer public key modulus length."); else bad(c, $"ICC certificate is {cert.Length / 2} bytes, issuer modulus {ipk.Bytes}.");
-			var v = EmvCertificates.VerifyIccCert(ipk, cert, img.First("9F48") ?? "", img.First("9F47") ?? "03", img.StaticDataToBeAuthenticated(r.Afl, img.Aip ?? r.Aip, new List<string>()), img.PanDigits ?? "");
+			var v = EmvCertificates.VerifyIccCert(ipk, cert, img.First("9F48") ?? "", img.First("9F47") ?? "03", img.StaticDataToBeAuthenticated(r.Afl, r.AipFor(img), new List<string>()), img.PanDigits ?? "");
 			string rec = v.RecoveredHex;
 			if (rec.Length < 84) { bad(c, "Certificate could not be recovered."); return; }
 			Flag(c, rec.StartsWith("6A"), "Recovered data header is 6A.", "Recovered data header is not 6A.", ok, bad);

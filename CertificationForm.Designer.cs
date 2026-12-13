@@ -125,11 +125,13 @@ namespace TLV_Parser
 			txtCvk    = UiKit.Field("32 hex", maxLength: 32);
 			txtImkAc.Text = txtImkSmi.Text = txtImkSmc.Text = DefaultImk;
 			txtCvk.Text = DefaultCvk;
+			var lblAc = UiKit.FieldLabel("IMK-AC"); var lblSmi = UiKit.FieldLabel("IMK-SMI"); var lblSmc = UiKit.FieldLabel("IMK-SMC");
+			KeyFieldCheck.Attach(txtImkAc, lblAc); KeyFieldCheck.Attach(txtImkSmi, lblSmi); KeyFieldCheck.Attach(txtImkSmc, lblSmc);
 			UiKit.AddRow(stack, UiKit.TwoColumns(
-				UiKit.FieldBlock(UiKit.FieldLabel("IMK-AC"), UiKit.InputShell(txtImkAc), "K-01, K-02"),
-				UiKit.FieldBlock(UiKit.FieldLabel("IMK-SMI"), UiKit.InputShell(txtImkSmi), "K-03")));
+				UiKit.FieldBlock(lblAc, UiKit.InputShell(txtImkAc), "K-01, K-02"),
+				UiKit.FieldBlock(lblSmi, UiKit.InputShell(txtImkSmi), "K-03")));
 			UiKit.AddRow(stack, UiKit.TwoColumns(
-				UiKit.FieldBlock(UiKit.FieldLabel("IMK-SMC"), UiKit.InputShell(txtImkSmc), "K-03"),
+				UiKit.FieldBlock(lblSmc, UiKit.InputShell(txtImkSmc), "K-03"),
 				UiKit.FieldBlock(UiKit.FieldLabel("CVK"), UiKit.InputShell(txtCvk), "K-04, track 2 iCVV")));
 
 			// Where the CVC / iCVV sits in the track 2 discretionary data (0-based: 0 = first digit).
